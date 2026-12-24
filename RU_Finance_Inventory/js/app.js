@@ -1,0 +1,1739 @@
+/**
+ * ระบบควบคุมการเบิก-จ่ายวัสดุ งานการเงิน กองคลัง (ม.ร.)
+ * Main SPA Controller — Mobile-First Requester Flow + PIN-Locked Admin Console
+ */
+(function (global) {
+  "use strict";
+
+  const state = {
+    db: { skus: [], lots: [], issues: [], receives: [], audits: [], mode: "demo" },
+    view: "home",
+    galleryCat: "ALL",
+    gallerySearch: "",
+    adminTab: "dashboard",
+    adminPin: "",
+    adminUnlocked: false,
+    issueFilter: "รออนุมัติ",
+    photoFilter: "MISSING",
+    photoSearch: "",
+    labelCat: "ALL",
+    labelCols: 2,
+    selectedLabelSkus: new Set(),
+    activeSku: null,
+    activeMethod: "Gallery",
+    pendingPhotoSku: null,
+    pendingApproveIssueId: null,
+    initialSkuParam: ""
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  // =========================================================================
+  // Initialization
+  // =========================================================================
+  document.addEventListener("DOMContentLoaded", function () {
+    const params = new URLSearchParams(window.location.search);
+    state.initialSkuParam = (params.get("sku") || "").trim();
+
+    populateRequesterDropdowns();
+    bindGlobalEvents();
+    loadData(true);
+  });
+
+  function populateRequesterDropdowns() {
+    const list = (global.APP_CONFIG && global.APP_CONFIG.REQUESTERS) || [];
+    const html =
+      '<option value="">-- เลือกชื่อผู้เบิก --</option>' +
+      list
+        .map(function (name) {
+          return '<option value="' + Utils.escapeHtml(name) + '">' + Utils.escapeHtml(name) + "</option>";
+        })
+        .join("") +
+      '<option value="__OTHER__">อื่นๆ (พิมพ์ชื่อเอง)</option>';
+
+    $("select-requester").innerHTML = html;
+    $("manual-requester").innerHTML = html;
+  }
+
+  function populateManualSkuDropdown() {
+    const opts =
+      '<option value="">-- ไม่ระบุ / ให้เจ้าหน้าที่จับคู่ภายหลัง --</option>' +
+      state.db.skus
+        .map(function (s) {
+          return (
+            '<option value="' +
+            Utils.escapeHtml(s.SKU) +
+            '">' +
+            Utils.escapeHtml(s.SKU + " — " + s.Item_Name) +
+            "</option>"
+          );
+        })
+        .join("");
+    $("manual-sku-opt").innerHTML = opts;
+  }
+
+  async function loadData(isFirstLoad) {
+    try {
+      const db = await Api.getAll();
+      state.db = db;
+      updateConnectionBadge();
+      updatePendingTabBadge();
+      populateManualSkuDropdown();
+      renderHomeCategories();
+      renderGallery();
+      if (state.view === "admin" && state.adminUnlocked) {
+        renderAdminTab();
+      }
+
+      // ถ้าเปิดมาจากป้าย QR (?sku=OFF-001) ให้เด้งหน้ายืนยันวัสดุนั้นตรง ๆ ทันที
+      if (isFirstLoad && state.initialSkuParam) {
+        const matched = findSkuByCode(state.initialSkuParam);
+        if (matched) {
+          openConfirmModal(matched, "QR_Scan");
+        } else {
+          Utils.toast("ไม่พบวัสดุรหัส: " + state.initialSkuParam, "warning");
+        }
+        state.initialSkuParam = "";
+      }
+    } catch (err) {
+      Utils.toast("โหลดข้อมูลไม่สำเร็จ: " + (err.message || err), "error", 4500);
+    }
+  }
+
+  function updateConnectionBadge() {
+    const badge = $("conn-badge");
+    if (state.db.mode === "online") {
+      badge.className = "conn-badge conn-online";
+      badge.textContent = "ออนไลน์";
+      badge.title = "เชื่อมต่อ Google Sheets & Google Drive แล้ว";
+    } else {
+      badge.className = "conn-badge conn-demo";
+      badge.textContent = "โหมดทดลอง";
+      badge.title = "ยังไม่ได้ใส่ API_URL ใน js/config.js — กำลังเก็บข้อมูลจำลองในเครื่อง";
+    }
+  }
+
+  function updatePendingTabBadge() {
+    const count = state.db.issues.filter((i) => i.Status === "รออนุมัติ").length;
+    const badge = $("badge-pending-tab");
+    if (count > 0) {
+      badge.textContent = String(count);
+      badge.classList.remove("hidden");
+    } else {
+      badge.classList.add("hidden");
+    }
+  }
+
+  function findSkuByCode(rawCode) {
+    const code = Utils.extractScanCode(rawCode).toUpperCase();
+    if (!code) return null;
+    return (
+      state.db.skus.find((s) => String(s.SKU).toUpperCase() === code) ||
+      state.db.skus.find((s) => s.Barcode_Box && String(s.Barcode_Box).toUpperCase() === code) ||
+      null
+    );
+  }
+
+  // =========================================================================
+  // Navigation
+  // =========================================================================
+  function navigate(targetView) {
+    if (state.view === "scan" && targetView !== "scan") {
+      Scanner.stop();
+    }
+    state.view = targetView;
+    document.querySelectorAll(".view").forEach((el) => el.classList.remove("active"));
+    const el = $("view-" + targetView);
+    if (el) el.classList.add("active");
+    window.scrollTo({ top: 0, behavior: "instant" });
+
+    if (targetView === "scan") {
+      startScanner();
+    } else if (targetView === "gallery") {
+      renderGallery();
+    } else if (targetView === "admin") {
+      if (!state.adminUnlocked) {
+        openPinModal();
+        navigate("home");
+        return;
+      }
+      renderAdminTab();
+    }
+  }
+
+  // =========================================================================
+  // Global Events
+  // =========================================================================
+  function bindGlobalEvents() {
+    $("btn-brand-home").addEventListener("click", () => navigate("home"));
+    $("btn-go-scan").addEventListener("click", () => navigate("scan"));
+    $("btn-go-gallery").addEventListener("click", () => {
+      state.galleryCat = "ALL";
+      navigate("gallery");
+    });
+    $("btn-refresh").addEventListener("click", async () => {
+      Utils.toast("กำลังรีเฟรชข้อมูล...", "info", 1400);
+      await loadData(false);
+    });
+
+    document.querySelectorAll("[data-nav]").forEach((btn) => {
+      btn.addEventListener("click", () => navigate(btn.getAttribute("data-nav")));
+    });
+
+    // Admin Toggle
+    $("btn-admin-toggle").addEventListener("click", () => {
+      if (state.adminUnlocked) navigate("admin");
+      else openPinModal();
+    });
+    $("btn-admin-exit").addEventListener("click", () => navigate("home"));
+    $("btn-admin-logout").addEventListener("click", () => {
+      state.adminUnlocked = false;
+      state.adminPin = "";
+      $("btn-admin-toggle").classList.remove("unlocked");
+      $("btn-admin-toggle").textContent = "🔒 เจ้าหน้าที่";
+      Utils.toast("ล็อกโหมดเจ้าหน้าที่แล้ว", "info");
+      navigate("home");
+    });
+
+    // Scanner Controls
+    $("btn-scanner-restart").addEventListener("click", () => startScanner());
+    $("form-manual-code").addEventListener("submit", (e) => {
+      e.preventDefault();
+      handleScannedCode($("input-scan-code").value);
+    });
+    document.querySelectorAll("[data-quick-sku]").forEach((chip) => {
+      chip.addEventListener("click", () => handleScannedCode(chip.getAttribute("data-quick-sku")));
+    });
+
+    // Gallery Search
+    $("gallery-search").addEventListener("input", (e) => {
+      state.gallerySearch = e.target.value;
+      $("gallery-search-clear").classList.toggle("hidden", !state.gallerySearch);
+      renderGalleryGridOnly();
+    });
+    $("gallery-search-clear").addEventListener("click", () => {
+      state.gallerySearch = "";
+      $("gallery-search").value = "";
+      $("gallery-search-clear").classList.add("hidden");
+      renderGalleryGridOnly();
+    });
+
+    // Manual Fallback Modals
+    $("btn-open-manual").addEventListener("click", openManualModal);
+    $("btn-open-manual-gallery").addEventListener("click", openManualModal);
+    $("btn-close-manual").addEventListener("click", () => closeModal("modal-manual"));
+    $("manual-requester").addEventListener("change", (e) => {
+      $("manual-requester-other").classList.toggle("hidden", e.target.value !== "__OTHER__");
+    });
+    $("form-manual-issue").addEventListener("submit", handleSubmitManualIssue);
+
+    // Confirm Requisition Modal
+    $("btn-close-confirm").addEventListener("click", () => closeModal("modal-confirm"));
+    $("btn-qty-minus").addEventListener("click", () => adjustQty(-1));
+    $("btn-qty-plus").addEventListener("click", () => adjustQty(1));
+    document.querySelectorAll(".qty-chip").forEach((c) => {
+      c.addEventListener("click", () => {
+        $("input-qty").value = c.getAttribute("data-qty");
+      });
+    });
+    $("select-requester").addEventListener("change", (e) => {
+      $("input-requester-other").classList.toggle("hidden", e.target.value !== "__OTHER__");
+    });
+    $("form-confirm-issue").addEventListener("submit", handleSubmitConfirmIssue);
+    $("btn-success-scan").addEventListener("click", () => {
+      closeModal("modal-confirm");
+      navigate("scan");
+    });
+    $("btn-success-gallery").addEventListener("click", () => {
+      closeModal("modal-confirm");
+      navigate("gallery");
+    });
+    $("btn-success-home").addEventListener("click", () => {
+      closeModal("modal-confirm");
+      navigate("home");
+    });
+
+    // PIN Modal
+    $("btn-close-pin").addEventListener("click", () => closeModal("modal-pin"));
+    $("form-pin").addEventListener("submit", handlePinSubmit);
+
+    // SKU Edit Modal
+    $("btn-close-sku-edit").addEventListener("click", () => closeModal("modal-sku-edit"));
+    $("form-sku-edit").addEventListener("submit", handleSaveSkuEdit);
+
+    // FIFO Approve Modal
+    $("btn-close-fifo").addEventListener("click", () => closeModal("modal-fifo-approve"));
+    $("btn-cancel-fifo").addEventListener("click", () => closeModal("modal-fifo-approve"));
+    $("btn-confirm-fifo").addEventListener("click", handleConfirmFifoApprove);
+
+    // Admin Tabs
+    document.querySelectorAll(".admin-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        state.adminTab = tab.getAttribute("data-admin-tab");
+        document.querySelectorAll(".admin-tab").forEach((t) => t.classList.remove("active"));
+        tab.classList.add("active");
+        renderAdminTab();
+      });
+    });
+
+    // Hidden file input for Admin camera photo upload
+    $("admin-photo-input").addEventListener("change", handlePhotoFileSelected);
+
+    // Backdrop tap to close modals
+    document.querySelectorAll(".modal-backdrop").forEach((bd) => {
+      bd.addEventListener("click", (e) => {
+        if (e.target === bd) bd.classList.add("hidden");
+      });
+    });
+  }
+
+  function closeModal(id) {
+    $(id).classList.add("hidden");
+  }
+
+  // =========================================================================
+  // Home View
+  // =========================================================================
+  function renderHomeCategories() {
+    const grid = $("home-cat-grid");
+    const cats = (global.APP_CONFIG && global.APP_CONFIG.CATEGORIES) || [];
+    grid.innerHTML = cats
+      .map((c) => {
+        const count = state.db.skus.filter((s) => s.Category === c.id).length;
+        return (
+          '<button type="button" class="home-cat-card" data-home-cat="' +
+          Utils.escapeHtml(c.id) +
+          '">' +
+          '<span class="home-cat-icon">' +
+          c.icon +
+          "</span>" +
+          '<div><div class="home-cat-name">' +
+          Utils.escapeHtml(c.short) +
+          '</div><div class="home-cat-count">' +
+          count +
+          " รายการ</div></div>" +
+          "</button>"
+        );
+      })
+      .join("");
+
+    grid.querySelectorAll("[data-home-cat]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.galleryCat = btn.getAttribute("data-home-cat");
+        navigate("gallery");
+      });
+    });
+  }
+
+  // =========================================================================
+  // Scanner View
+  // =========================================================================
+  async function startScanner() {
+    $("scanner-status").textContent = "กำลังเปิดกล้อง...";
+    const ok = await Scanner.start(
+      "qr-reader",
+      (decodedText) => {
+        $("scanner-status").textContent = "สแกนติด: " + decodedText;
+        handleScannedCode(decodedText);
+      },
+      (errMsg) => {
+        $("scanner-status").textContent = errMsg;
+      }
+    );
+    if (ok) {
+      $("scanner-status").textContent = "เล็งกล้องไปที่ QR ป้ายหน้าตู้ หรือบาร์โค้ดกล่อง";
+    }
+  }
+
+  function handleScannedCode(raw) {
+    const clean = Utils.extractScanCode(raw);
+    if (!clean) {
+      Utils.toast("กรุณากรอกรหัส SKU หรือบาร์โค้ด", "warning");
+      return;
+    }
+    const found = findSkuByCode(clean);
+    if (!found) {
+      Utils.toast("ไม่พบวัสดุรหัส \"" + clean + "\" — ลองเลือกจากรูปหรือกรอกมือ", "error", 3800);
+      return;
+    }
+    $("input-scan-code").value = "";
+    openConfirmModal(found, "QR_Scan");
+  }
+
+  // =========================================================================
+  // Gallery View (2 columns on mobile, NO lot/price clutter!)
+  // =========================================================================
+  function renderGallery() {
+    const tabsEl = $("gallery-cat-tabs");
+    const cats = (global.APP_CONFIG && global.APP_CONFIG.CATEGORIES) || [];
+    const allTabs = [{ id: "ALL", label: "ทั้งหมด", icon: "📦" }].concat(
+      cats.map((c) => ({ id: c.id, label: c.short, icon: c.icon }))
+    );
+
+    tabsEl.innerHTML = allTabs
+      .map(
+        (t) =>
+          '<button type="button" class="cat-tab ' +
+          (state.galleryCat === t.id ? "active" : "") +
+          '" data-gcat="' +
+          Utils.escapeHtml(t.id) +
+          '">' +
+          t.icon +
+          " " +
+          Utils.escapeHtml(t.label) +
+          "</button>"
+      )
+      .join("");
+
+    tabsEl.querySelectorAll("[data-gcat]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.galleryCat = btn.getAttribute("data-gcat");
+        tabsEl.querySelectorAll(".cat-tab").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        renderGalleryGridOnly();
+      });
+    });
+
+    renderGalleryGridOnly();
+  }
+
+  function renderGalleryGridOnly() {
+    const q = state.gallerySearch.trim().toLowerCase();
+    const filtered = state.db.skus.filter((s) => {
+      if (state.galleryCat !== "ALL" && s.Category !== state.galleryCat) return false;
+      if (q) {
+        const hay = (s.Item_Name + " " + s.SKU + " " + (s.Barcode_Box || "")).toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    $("gallery-count").textContent = "แสดง " + filtered.length + " รายการ";
+
+    const grid = $("gallery-grid");
+    if (filtered.length === 0) {
+      grid.innerHTML =
+        '<div class="empty-state" style="grid-column:1/-1;">ไม่พบวัสดุที่ค้นหา<br><small>ลองเปลี่ยนคำค้นหา หรือกดกรอกมือด้านล่าง</small></div>';
+      return;
+    }
+
+    grid.innerHTML = filtered
+      .map((s) => {
+        const imgUrl = Utils.normalizeImageUrl(s.Image_URL);
+        const catMeta = Utils.getCategoryMeta(s.Category);
+        const stInfo = statusBadgeMeta(s.Status);
+        const isOut = Number(s.Total_Balance) <= 0;
+        const thumb = imgUrl
+          ? '<img src="' + Utils.escapeHtml(imgUrl) + '" alt="' + Utils.escapeHtml(s.Item_Name) + '" loading="lazy" />'
+          : '<span class="item-placeholder-icon">' + catMeta.icon + "</span>";
+
+        return (
+          '<button type="button" class="item-card ' +
+          (isOut ? "out-of-stock" : "") +
+          '" data-pick-sku="' +
+          Utils.escapeHtml(s.SKU) +
+          '">' +
+          '<div class="item-thumb">' +
+          thumb +
+          '<span class="item-placeholder-sku">' +
+          Utils.escapeHtml(s.SKU) +
+          "</span></div>" +
+          '<div class="item-body">' +
+          '<div class="item-name">' +
+          Utils.escapeHtml(s.Item_Name) +
+          "</div>" +
+          '<div class="item-footer">' +
+          '<span class="status-pill ' +
+          stInfo.cls +
+          '">' +
+          stInfo.dot +
+          " " +
+          Utils.escapeHtml(s.Status) +
+          "</span>" +
+          '<span style="font-size:12px;font-weight:700;color:#475569;">' +
+          Utils.formatInt(s.Total_Balance) +
+          " " +
+          Utils.escapeHtml(s.Unit) +
+          "</span>" +
+          "</div></div></button>"
+        );
+      })
+      .join("");
+
+    grid.querySelectorAll("[data-pick-sku]").forEach((card) => {
+      card.addEventListener("click", () => {
+        const skuObj = state.db.skus.find((x) => x.SKU === card.getAttribute("data-pick-sku"));
+        if (skuObj) openConfirmModal(skuObj, "Gallery");
+      });
+    });
+  }
+
+  function statusBadgeMeta(status) {
+    if (status === "ปกติ") return { cls: "status-normal", dot: "🟢" };
+    if (status === "ใกล้หมด") return { cls: "status-low", dot: "🟡" };
+    return { cls: "status-out", dot: "🔴" };
+  }
+
+  // =========================================================================
+  // 1-Screen Requisition Confirm Modal
+  // =========================================================================
+  function openConfirmModal(skuObj, method) {
+    state.activeSku = skuObj;
+    state.activeMethod = method || "Gallery";
+
+    const imgUrl = Utils.normalizeImageUrl(skuObj.Image_URL);
+    const catMeta = Utils.getCategoryMeta(skuObj.Category);
+    const stInfo = statusBadgeMeta(skuObj.Status);
+
+    $("confirm-thumb").innerHTML = imgUrl
+      ? '<img src="' + Utils.escapeHtml(imgUrl) + '" alt="' + Utils.escapeHtml(skuObj.Item_Name) + '" />'
+      : catMeta.icon;
+    $("confirm-sku").textContent = skuObj.SKU;
+    $("confirm-status-badge").className = "status-pill " + stInfo.cls;
+    $("confirm-status-badge").textContent = stInfo.dot + " " + skuObj.Status;
+    $("confirm-item-name").textContent = skuObj.Item_Name;
+    $("confirm-unit").textContent = skuObj.Unit;
+    $("confirm-stock-text").textContent =
+      "คงเหลือ " + Utils.formatInt(skuObj.Total_Balance) + " " + skuObj.Unit;
+
+    $("input-qty").value = "1";
+    $("input-issue-note").value = "";
+    $("confirm-out-warning").classList.toggle("hidden", Number(skuObj.Total_Balance) > 0);
+
+    // จำชื่อผู้เบิกล่าสุดไว้ในเครื่อง เพื่อความสะดวก
+    const lastReq = localStorage.getItem("ru_fin_last_requester") || "";
+    if (lastReq && Array.from($("select-requester").options).some((o) => o.value === lastReq)) {
+      $("select-requester").value = lastReq;
+    } else {
+      $("select-requester").value = "";
+    }
+    $("input-requester-other").value = "";
+    $("input-requester-other").classList.add("hidden");
+
+    $("confirm-step-form").classList.remove("hidden");
+    $("confirm-step-success").classList.add("hidden");
+    $("modal-confirm").classList.remove("hidden");
+  }
+
+  function adjustQty(delta) {
+    const cur = parseInt($("input-qty").value, 10) || 1;
+    $("input-qty").value = String(Math.max(1, cur + delta));
+  }
+
+  async function handleSubmitConfirmIssue(e) {
+    e.preventDefault();
+    if (!state.activeSku) return;
+
+    const qty = parseInt($("input-qty").value, 10) || 0;
+    let requester = $("select-requester").value;
+    if (requester === "__OTHER__") {
+      requester = $("input-requester-other").value.trim();
+    }
+    if (qty <= 0) {
+      Utils.toast("จำนวนที่เบิกต้องอย่างน้อย 1", "warning");
+      return;
+    }
+    if (!requester) {
+      Utils.toast("กรุณาเลือกหรือกรอกชื่อผู้เบิก", "warning");
+      return;
+    }
+
+    const btn = $("btn-submit-issue");
+    btn.disabled = true;
+    btn.textContent = "กำลังบันทึก...";
+
+    try {
+      const res = await Api.submitIssue({
+        sku: state.activeSku.SKU,
+        itemName: state.activeSku.Item_Name,
+        qty: qty,
+        requester: requester,
+        method: state.activeMethod,
+        note: $("input-issue-note").value.trim()
+      });
+
+      if ($("select-requester").value !== "__OTHER__") {
+        localStorage.setItem("ru_fin_last_requester", requester);
+      }
+
+      $("success-summary").innerHTML =
+        "<div><strong>รหัสใบเบิก:</strong> " +
+        Utils.escapeHtml(res.issueId || "-") +
+        "</div>" +
+        "<div><strong>วัสดุ:</strong> " +
+        Utils.escapeHtml(state.activeSku.Item_Name) +
+        " (" +
+        Utils.escapeHtml(state.activeSku.SKU) +
+        ")</div>" +
+        "<div><strong>จำนวน:</strong> " +
+        qty +
+        " " +
+        Utils.escapeHtml(state.activeSku.Unit) +
+        "</div>" +
+        "<div><strong>ผู้เบิก:</strong> " +
+        Utils.escapeHtml(requester) +
+        "</div>" +
+        "<div><strong>ช่องทาง:</strong> " +
+        Utils.escapeHtml(state.activeMethod) +
+        "</div>";
+
+      $("confirm-step-form").classList.add("hidden");
+      $("confirm-step-success").classList.remove("hidden");
+      Utils.toast("ส่งรายการเบิกสำเร็จ!", "success");
+      await loadData(false);
+    } catch (err) {
+      Utils.toast("บันทึกไม่สำเร็จ: " + (err.message || err), "error", 4500);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "✅ ยืนยันการเบิก";
+    }
+  }
+
+  // =========================================================================
+  // Manual Fallback Modal
+  // =========================================================================
+  function openManualModal() {
+    $("form-manual-issue").reset();
+    $("manual-qty").value = "1";
+    $("manual-requester-other").classList.add("hidden");
+    $("modal-manual").classList.remove("hidden");
+  }
+
+  async function handleSubmitManualIssue(e) {
+    e.preventDefault();
+    const itemName = $("manual-item-name").value.trim();
+    const skuCode = $("manual-sku-opt").value;
+    const qty = parseInt($("manual-qty").value, 10) || 1;
+    let requester = $("manual-requester").value;
+    if (requester === "__OTHER__") requester = $("manual-requester-other").value.trim();
+    const note = $("manual-note").value.trim();
+
+    if (!itemName || !requester) {
+      Utils.toast("กรุณากรอกชื่อวัสดุและผู้เบิกให้ครบถ้วน", "warning");
+      return;
+    }
+
+    try {
+      const res = await Api.submitIssue({
+        sku: skuCode || "MANUAL",
+        itemName: itemName,
+        qty: qty,
+        requester: requester,
+        method: "Manual",
+        note: note
+      });
+      closeModal("modal-manual");
+      Utils.toast("ส่งคำขอกรอกมือ " + (res.issueId || "") + " (รออนุมัติ) เรียบร้อยแล้ว", "success", 3800);
+      await loadData(false);
+    } catch (err) {
+      Utils.toast("ส่งไม่สำเร็จ: " + (err.message || err), "error");
+    }
+  }
+
+  // =========================================================================
+  // Admin PIN Lock
+  // =========================================================================
+  function openPinModal() {
+    $("input-pin").value = "";
+    $("pin-error").classList.add("hidden");
+    $("modal-pin").classList.remove("hidden");
+    setTimeout(() => $("input-pin").focus(), 150);
+  }
+
+  async function handlePinSubmit(e) {
+    e.preventDefault();
+    const pin = $("input-pin").value.trim();
+    $("pin-error").classList.add("hidden");
+    try {
+      await Api.verifyPin(pin);
+      state.adminUnlocked = true;
+      state.adminPin = pin;
+      $("btn-admin-toggle").classList.add("unlocked");
+      $("btn-admin-toggle").textContent = "🛡️ เจ้าหน้าที่";
+      closeModal("modal-pin");
+      Utils.toast("เข้าสู่โหมดเจ้าหน้าที่เรียบร้อย", "success");
+      navigate("admin");
+    } catch (err) {
+      $("pin-error").textContent = err.message || "รหัส PIN ไม่ถูกต้อง";
+      $("pin-error").classList.remove("hidden");
+    }
+  }
+
+  // =========================================================================
+  // Admin Console Router
+  // =========================================================================
+  function renderAdminTab() {
+    updatePendingTabBadge();
+    const container = $("admin-panel-content");
+    switch (state.adminTab) {
+      case "dashboard":
+        renderAdminDashboard(container);
+        break;
+      case "issues":
+        renderAdminIssues(container);
+        break;
+      case "photos":
+        renderAdminPhotos(container);
+        break;
+      case "receive":
+        renderAdminReceive(container);
+        break;
+      case "labels":
+        renderAdminLabels(container);
+        break;
+      case "reports":
+        renderAdminReports(container);
+        break;
+      case "audit":
+        renderAdminAudit(container);
+        break;
+    }
+  }
+
+  // ---------- TAB 1: Dashboard ----------
+  function renderAdminDashboard(container) {
+    const sum = FIFO.computeSummary(state.db.skus, state.db.lots, state.db.issues);
+
+    const catRows = sum.categories
+      .map(
+        (c) =>
+          "<tr>" +
+          "<td>" +
+          c.icon +
+          " <strong>" +
+          Utils.escapeHtml(c.short) +
+          "</strong></td>" +
+          '<td class="text-right">' +
+          c.skuCount +
+          "</td>" +
+          '<td class="text-right">' +
+          c.lotCount +
+          "</td>" +
+          '<td class="text-right">' +
+          Utils.formatInt(c.totalQty) +
+          "</td>" +
+          '<td class="text-right">' +
+          Utils.formatMoney(c.totalValue) +
+          "</td>" +
+          '<td class="text-right">' +
+          c.webCount +
+          " / " +
+          c.camCount +
+          "</td>" +
+          '<td class="text-right">' +
+          c.withPhoto +
+          "/" +
+          c.skuCount +
+          "</td>" +
+          '<td class="text-right">' +
+          (c.lowCount > 0 ? '<span class="status-pill status-low">' + c.lowCount + "</span>" : "0") +
+          "</td>" +
+          "</tr>"
+      )
+      .join("");
+
+    const demoBanner =
+      state.db.mode === "demo"
+        ? '<div class="info-banner">ℹ️ <strong>กำลังใช้งานโหมดทดลอง (Local Demo)</strong> — ข้อมูลจริงครบทั้ง 82 SKU และ 114 ล็อตพร้อมใช้งานทันที หากต้องการออนไลน์ 100% ให้นำ URL จาก Google Apps Script มาใส่ใน <code>js/config.js</code> ช่อง <code>API_URL</code></div>'
+        : '<div class="info-banner">🟢 <strong>เชื่อมต่อฐานข้อมูล Google Sheets & Google Drive ออนไลน์เรียบร้อยแล้ว</strong> (Backup อัตโนมัติทุกวันเวลา 17:30 น.)</div>';
+
+    container.innerHTML =
+      demoBanner +
+      '<div class="kpi-grid">' +
+      '<div class="kpi-card"><div class="kpi-label">รายการหลัก (Master SKU)</div><div class="kpi-value">' +
+      sum.totalSku +
+      '</div><div class="kpi-sub">แยก ' +
+      sum.totalLots +
+      " ล็อต (FIFO)</div></div>" +
+      '<div class="kpi-card kpi-teal"><div class="kpi-label">มูลค่าคงเหลือยกไป (บาท)</div><div class="kpi-value">' +
+      Utils.formatMoney(sum.totalValue) +
+      '</div><div class="kpi-sub">คงเหลือรวม ' +
+      Utils.formatInt(sum.totalQty) +
+      " หน่วย</div></div>" +
+      '<div class="kpi-card kpi-warn"><div class="kpi-label">รายการรออนุมัติจ่าย</div><div class="kpi-value">' +
+      sum.pendingCount +
+      '</div><div class="kpi-sub">จ่ายแล้ว ' +
+      sum.issuedCount +
+      " | ยกเลิก " +
+      sum.cancelledCount +
+      "</div></div>" +
+      '<div class="kpi-card kpi-danger"><div class="kpi-label">ยังไม่มีรูปภาพ / ใกล้หมด</div><div class="kpi-value">' +
+      sum.missingPhoto +
+      ' <span style="font-size:15px;color:#B45309;">/ ' +
+      sum.lowCount +
+      '</span></div><div class="kpi-sub">WEB ' +
+      sum.webCount +
+      " • ADMIN_CAM " +
+      sum.camCount +
+      "</div></div>" +
+      "</div>" +
+      '<div class="table-wrap">' +
+      '<table class="data-table">' +
+      "<thead><tr>" +
+      "<th>หมวดหมู่วัสดุ</th>" +
+      '<th class="text-right">SKU</th>' +
+      '<th class="text-right">ล็อต</th>' +
+      '<th class="text-right">คงเหลือ</th>' +
+      '<th class="text-right">มูลค่า (บาท)</th>' +
+      '<th class="text-right">WEB / CAM</th>' +
+      '<th class="text-right">มีรูปแล้ว</th>' +
+      '<th class="text-right">ใกล้หมด</th>' +
+      "</tr></thead><tbody>" +
+      catRows +
+      "</tbody><tfoot><tr>" +
+      "<td>รวมทั้งหมด</td>" +
+      '<td class="text-right">' +
+      sum.totalSku +
+      "</td>" +
+      '<td class="text-right">' +
+      sum.totalLots +
+      "</td>" +
+      '<td class="text-right">' +
+      Utils.formatInt(sum.totalQty) +
+      "</td>" +
+      '<td class="text-right">' +
+      Utils.formatMoney(sum.totalValue) +
+      "</td>" +
+      '<td class="text-right">' +
+      sum.webCount +
+      " / " +
+      sum.camCount +
+      "</td>" +
+      '<td class="text-right">' +
+      (sum.totalSku - sum.missingPhoto) +
+      "/" +
+      sum.totalSku +
+      "</td>" +
+      '<td class="text-right">' +
+      sum.lowCount +
+      "</td>" +
+      "</tr></tfoot></table></div>" +
+      (state.db.mode === "demo"
+        ? '<div class="mt-16 text-right"><button id="btn-reset-demo" class="btn btn-outline btn-sm">♻️ รีเซ็ตข้อมูลทดลองเป็นค่าเริ่มต้น</button></div>'
+        : "");
+
+    const resetBtn = $("btn-reset-demo");
+    if (resetBtn) {
+      resetBtn.addEventListener("click", async () => {
+        if (!confirm("ต้องการรีเซ็ตข้อมูลโหมดทดลองกลับไปเป็นค่าเริ่มต้น 82 SKU / 114 ล็อตหรือไม่?")) return;
+        Api.resetDemoData();
+        Utils.toast("รีเซ็ตข้อมูลทดลองเรียบร้อยแล้ว", "success");
+        await loadData(false);
+      });
+    }
+  }
+
+  // ---------- TAB 2: Issue Approval & Soft Rollback ----------
+  function renderAdminIssues(container) {
+    const filters = ["รออนุมัติ", "จ่ายแล้ว", "ยกเลิก", "ทั้งหมด"];
+    const filtered = state.db.issues.filter((i) =>
+      state.issueFilter === "ทั้งหมด" ? true : i.Status === state.issueFilter
+    );
+
+    const cards =
+      filtered.length === 0
+        ? '<div class="empty-state">ไม่มีรายการเบิกในสถานะ "' + Utils.escapeHtml(state.issueFilter) + '"</div>'
+        : filtered
+            .map((r) => {
+              const stCls =
+                r.Status === "รออนุมัติ"
+                  ? "st-pending"
+                  : r.Status === "จ่ายแล้ว"
+                  ? "st-done"
+                  : "st-cancel";
+              const pillCls =
+                r.Status === "รออนุมัติ"
+                  ? "status-pending"
+                  : r.Status === "จ่ายแล้ว"
+                  ? "status-done"
+                  : "status-cancel";
+              const canApprove = r.Status === "รออนุมัติ" && r.SKU && r.SKU !== "MANUAL";
+              const canRollback = r.Status !== "ยกเลิก";
+
+              return (
+                '<div class="issue-card ' +
+                stCls +
+                '">' +
+                '<div class="issue-top">' +
+                '<div><span class="issue-id">' +
+                Utils.escapeHtml(r.Issue_ID) +
+                '</span> <span class="sku-chip">' +
+                Utils.escapeHtml(r.SKU) +
+                '</span> <span class="sku-chip">' +
+                Utils.escapeHtml(r.Lot_ID) +
+                "</span></div>" +
+                '<span class="status-pill ' +
+                pillCls +
+                '">' +
+                Utils.escapeHtml(r.Status) +
+                "</span></div>" +
+                '<div class="issue-title">' +
+                Utils.escapeHtml(r.Item_Name) +
+                " — <strong>" +
+                Utils.formatInt(r.Qty_Issued) +
+                "</strong> หน่วย</div>" +
+                '<div class="issue-meta">' +
+                "👤 " +
+                Utils.escapeHtml(r.Requester) +
+                " • 🏷️ " +
+                Utils.escapeHtml(r.Method) +
+                " • 🕒 " +
+                Utils.escapeHtml(Utils.formatThaiDateShort(r.Timestamp)) +
+                (r.Note ? "<br>📝 " + Utils.escapeHtml(r.Note) : "") +
+                "</div>" +
+                '<div class="issue-actions">' +
+                (canApprove
+                  ? '<button class="btn btn-success btn-sm" data-approve-id="' +
+                    Utils.escapeHtml(r.Issue_ID) +
+                    '">✅ อนุมัติจ่าย (FIFO)</button>'
+                  : r.Status === "รออนุมัติ" && r.SKU === "MANUAL"
+                  ? '<span class="status-pill status-low">⚠️ รายการ Manual ต้องระบุ SKU ในชีตก่อนตัด FIFO</span>'
+                  : "") +
+                (canRollback
+                  ? '<button class="btn btn-danger-soft btn-sm" data-rollback-id="' +
+                    Utils.escapeHtml(r.Issue_ID) +
+                    '">↩️ ยกเลิก (Soft Rollback)</button>'
+                  : "") +
+                "</div></div>"
+              );
+            })
+            .join("");
+
+    container.innerHTML =
+      '<div class="filter-row">' +
+      filters
+        .map((f) => {
+          const cnt = f === "ทั้งหมด" ? state.db.issues.length : state.db.issues.filter((i) => i.Status === f).length;
+          return (
+            '<button class="filter-chip ' +
+            (state.issueFilter === f ? "active" : "") +
+            '" data-issue-filter="' +
+            f +
+            '">' +
+            f +
+            " (" +
+            cnt +
+            ")</button>"
+          );
+        })
+        .join("") +
+      "</div>" +
+      '<div class="issue-list">' +
+      cards +
+      "</div>";
+
+    container.querySelectorAll("[data-issue-filter]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.issueFilter = b.getAttribute("data-issue-filter");
+        renderAdminIssues(container);
+      });
+    });
+
+    container.querySelectorAll("[data-approve-id]").forEach((b) => {
+      b.addEventListener("click", () => openFifoApproveModal(b.getAttribute("data-approve-id")));
+    });
+
+    container.querySelectorAll("[data-rollback-id]").forEach((b) => {
+      b.addEventListener("click", () => handleRollbackClick(b.getAttribute("data-rollback-id")));
+    });
+  }
+
+  function openFifoApproveModal(issueId) {
+    const issue = state.db.issues.find((i) => i.Issue_ID === issueId && i.Status === "รออนุมัติ");
+    if (!issue) return;
+    state.pendingApproveIssueId = issueId;
+
+    const plan = FIFO.planAllocation(state.db.lots, issue.SKU, issue.Qty_Issued);
+    const body = $("fifo-preview-body");
+    const confirmBtn = $("btn-confirm-fifo");
+    $("fifo-admin-note").value = "";
+
+    let html =
+      "<div><strong>ใบเบิก:</strong> " +
+      Utils.escapeHtml(issue.Issue_ID) +
+      " • <strong>ผู้เบิก:</strong> " +
+      Utils.escapeHtml(issue.Requester) +
+      "</div>" +
+      "<div><strong>รายการ:</strong> " +
+      Utils.escapeHtml(issue.Item_Name) +
+      " (" +
+      Utils.escapeHtml(issue.SKU) +
+      ") จำนวน <strong>" +
+      Utils.formatInt(issue.Qty_Issued) +
+      "</strong></div>";
+
+    if (!plan.ok) {
+      html +=
+        '<div class="warn-box mt-12">❌ <strong>สต็อกคงเหลือไม่เพียงพอ!</strong><br>คงเหลือรวมที่ตัดได้: ' +
+        Utils.formatInt(plan.totalAvailable) +
+        " หน่วย (ขาดอีก " +
+        Utils.formatInt(plan.shortage) +
+        " หน่วย) — กรุณารับของเข้าคลัง (PO) หรือแก้ไขจำนวน</div>";
+      confirmBtn.disabled = true;
+    } else {
+      confirmBtn.disabled = false;
+      html +=
+        '<div class="mt-12" style="font-weight:700;color:#1F3A5F;">แผนการตัดล็อตอัตโนมัติ (FIFO — ล็อตเก่าออกก่อน):' +
+        (plan.allocations.length > 1
+          ? ' <span class="status-pill status-low">แตก ' + plan.allocations.length + " แถวข้ามล็อต</span>"
+          : "") +
+        "</div>" +
+        '<ul class="fifo-alloc-list">' +
+        plan.allocations
+          .map(
+            (a) =>
+              '<li class="fifo-alloc-item"><div><strong>' +
+              Utils.escapeHtml(a.Lot_ID) +
+              "</strong> (" +
+              Utils.escapeHtml(a.Lot_Tag) +
+              ')<div style="font-size:12px;color:#475569;">คงเหลือ ' +
+              a.Remaining_Before +
+              " → " +
+              a.Remaining_After +
+              " • @" +
+              Utils.formatMoney(a.Unit_Price) +
+              ' บาท</div></div><div style="font-size:17px;font-weight:800;color:#1F3A5F;">-' +
+              a.Qty +
+              "</div></li>"
+          )
+          .join("") +
+        "</ul>";
+    }
+
+    body.innerHTML = html;
+    $("modal-fifo-approve").classList.remove("hidden");
+  }
+
+  async function handleConfirmFifoApprove() {
+    if (!state.pendingApproveIssueId) return;
+    const btn = $("btn-confirm-fifo");
+    btn.disabled = true;
+    btn.textContent = "กำลังตัดสต็อก FIFO...";
+    try {
+      const res = await Api.approveIssue(
+        state.pendingApproveIssueId,
+        state.adminPin,
+        $("fifo-admin-note").value.trim()
+      );
+      closeModal("modal-fifo-approve");
+      const splitInfo =
+        res.allocations && res.allocations.length > 1
+          ? " (แตก " + res.allocations.length + " ล็อตอัตโนมัติ)"
+          : "";
+      Utils.toast("อนุมัติจ่ายและตัดสต็อก FIFO สำเร็จ" + splitInfo, "success", 3800);
+      await loadData(false);
+    } catch (err) {
+      Utils.toast("อนุมัติไม่สำเร็จ: " + (err.message || err), "error", 4500);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "✅ ยืนยันตัดสต็อก";
+    }
+  }
+
+  async function handleRollbackClick(issueId) {
+    const reason = prompt(
+      "ยืนยันยกเลิกรายการ " +
+        issueId +
+        " (Soft Rollback — ระบบจะเปลี่ยนสถานะเป็น 'ยกเลิก' และไม่ลบแถวทิ้ง)\nกรุณาระบุเหตุผล:",
+      "เบิกผิดพลาด / ยกเลิกการเบิก"
+    );
+    if (reason === null) return;
+    try {
+      await Api.rollbackIssue(issueId, state.adminPin, reason.trim());
+      Utils.toast("ยกเลิกรายการ " + issueId + " และคืนยอดสต็อกเรียบร้อยแล้ว", "success");
+      await loadData(false);
+    } catch (err) {
+      Utils.toast("ยกเลิกไม่สำเร็จ: " + (err.message || err), "error");
+    }
+  }
+
+  // ---------- TAB 3: Photo Studio (WEB 15 / ADMIN_CAM 67 / Compress <= 1000px) ----------
+  function renderAdminPhotos(container) {
+    const allSkus = state.db.skus;
+    const missingCnt = allSkus.filter((s) => !String(s.Image_URL || "").trim()).length;
+    const webCnt = allSkus.filter((s) => s.Image_Source === "WEB").length;
+    const camCnt = allSkus.filter((s) => s.Image_Source === "ADMIN_CAM").length;
+    const hasCnt = allSkus.length - missingCnt;
+
+    const chips = [
+      { id: "MISSING", label: "ยังไม่มีรูป (" + missingCnt + ")" },
+      { id: "WEB", label: "WEB (" + webCnt + ")" },
+      { id: "ADMIN_CAM", label: "ADMIN_CAM (" + camCnt + ")" },
+      { id: "HAS", label: "มีรูปแล้ว (" + hasCnt + ")" },
+      { id: "ALL", label: "ทั้งหมด (" + allSkus.length + ")" }
+    ];
+
+    const q = state.photoSearch.trim().toLowerCase();
+    const list = allSkus.filter((s) => {
+      const hasPhoto = Boolean(String(s.Image_URL || "").trim());
+      if (state.photoFilter === "MISSING" && hasPhoto) return false;
+      if (state.photoFilter === "HAS" && !hasPhoto) return false;
+      if (state.photoFilter === "WEB" && s.Image_Source !== "WEB") return false;
+      if (state.photoFilter === "ADMIN_CAM" && s.Image_Source !== "ADMIN_CAM") return false;
+      if (q && !(s.SKU + " " + s.Item_Name).toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    const cards =
+      list.length === 0
+        ? '<div class="empty-state" style="grid-column:1/-1;">🎉 ครบแล้ว! ไม่มีรายการในตัวกรองนี้</div>'
+        : list
+            .map((s) => {
+              const imgUrl = Utils.normalizeImageUrl(s.Image_URL);
+              const catMeta = Utils.getCategoryMeta(s.Category);
+              const srcCls = s.Image_Source === "WEB" ? "source-web" : "source-cam";
+              return (
+                '<div class="photo-card">' +
+                '<div class="photo-card-img">' +
+                (imgUrl
+                  ? '<img src="' + Utils.escapeHtml(imgUrl) + '" alt="' + Utils.escapeHtml(s.Item_Name) + '" loading="lazy" />'
+                  : catMeta.icon) +
+                '<span class="source-chip photo-badge-src ' +
+                srcCls +
+                '">' +
+                Utils.escapeHtml(s.Image_Source) +
+                "</span></div>" +
+                '<div class="photo-card-body">' +
+                '<div class="sku-chip" style="align-self:flex-start;">' +
+                Utils.escapeHtml(s.SKU) +
+                (s.Barcode_Box ? " • ▐▌" : "") +
+                "</div>" +
+                '<div class="photo-card-name">' +
+                Utils.escapeHtml(s.Item_Name) +
+                "</div>" +
+                '<div class="photo-card-actions">' +
+                '<button class="btn btn-teal btn-sm" data-upload-sku="' +
+                Utils.escapeHtml(s.SKU) +
+                '">📷 ถ่าย/แอดรูป</button>' +
+                '<button class="btn btn-outline btn-sm" style="flex:0 0 auto;" data-edit-sku="' +
+                Utils.escapeHtml(s.SKU) +
+                '" title="แก้ไขบาร์โค้ด/ลิงก์รูป">✏️</button>' +
+                "</div></div></div>"
+              );
+            })
+            .join("");
+
+    container.innerHTML =
+      '<div class="info-banner">📸 เมื่อกด <strong>ถ่าย/แอดรูป</strong> ระบบจะบีบอัดรูปอัตโนมัติ (กว้างไม่เกิน <strong>1000px</strong>) ก่อนส่งไปเก็บใน Google Drive และอัปเดต <code>Image_URL</code> ใน <code>Master_SKU</code> ทันที</div>' +
+      '<div class="search-box" style="margin-bottom:10px;"><span class="search-icon">🔍</span>' +
+      '<input type="search" id="photo-search" class="search-input" value="' +
+      Utils.escapeHtml(state.photoSearch) +
+      '" placeholder="ค้นหา SKU หรือชื่อวัสดุ..." /></div>' +
+      '<div class="filter-row">' +
+      chips
+        .map(
+          (c) =>
+            '<button class="filter-chip ' +
+            (state.photoFilter === c.id ? "active" : "") +
+            '" data-pfilter="' +
+            c.id +
+            '">' +
+            c.label +
+            "</button>"
+        )
+        .join("") +
+      "</div>" +
+      '<div class="photo-grid">' +
+      cards +
+      "</div>";
+
+    $("photo-search").addEventListener("input", (e) => {
+      state.photoSearch = e.target.value;
+      renderAdminPhotos(container);
+      const inp = $("photo-search");
+      inp.focus();
+      inp.setSelectionRange(inp.value.length, inp.value.length);
+    });
+
+    container.querySelectorAll("[data-pfilter]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.photoFilter = b.getAttribute("data-pfilter");
+        renderAdminPhotos(container);
+      });
+    });
+
+    container.querySelectorAll("[data-upload-sku]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.pendingPhotoSku = b.getAttribute("data-upload-sku");
+        $("admin-photo-input").value = "";
+        $("admin-photo-input").click();
+      });
+    });
+
+    container.querySelectorAll("[data-edit-sku]").forEach((b) => {
+      b.addEventListener("click", () => openSkuEditModal(b.getAttribute("data-edit-sku")));
+    });
+  }
+
+  async function handlePhotoFileSelected(e) {
+    const file = e.target.files && e.target.files[0];
+    const sku = state.pendingPhotoSku;
+    if (!file || !sku) return;
+
+    try {
+      Utils.toast("กำลังบีบอัดรูปภาพ...", "info", 2000);
+      const compressed = await Utils.compressImageFile(file);
+      Utils.toast(
+        "บีบอัดแล้ว: " +
+          compressed.originalKB +
+          " KB → " +
+          compressed.compressedKB +
+          " KB (" +
+          compressed.width +
+          "x" +
+          compressed.height +
+          "px) กำลังอัปโหลด...",
+        "info",
+        3000
+      );
+
+      await Api.uploadImage(
+        sku,
+        compressed.base64,
+        compressed.mimeType,
+        sku + "_" + Date.now() + ".jpg",
+        compressed.dataUrl,
+        state.adminPin
+      );
+      Utils.toast("อัปโหลดรูปสำหรับ " + sku + " สำเร็จ!", "success");
+      await loadData(false);
+    } catch (err) {
+      Utils.toast("อัปโหลดรูปไม่สำเร็จ: " + (err.message || err), "error", 4500);
+    } finally {
+      state.pendingPhotoSku = null;
+    }
+  }
+
+  function openSkuEditModal(skuCode) {
+    const s = state.db.skus.find((x) => x.SKU === skuCode);
+    if (!s) return;
+    $("sku-edit-title").textContent = "✏️ แก้ไข " + s.SKU + " — " + s.Item_Name;
+    $("edit-sku-code").value = s.SKU;
+    $("edit-barcode-box").value = s.Barcode_Box || "";
+    $("edit-image-url").value = (s.Image_URL && !s.Image_URL.startsWith("data:")) ? s.Image_URL : "";
+    $("edit-min-stock").value = s.Min_Stock;
+    $("edit-note").value = s.Note || "";
+    $("modal-sku-edit").classList.remove("hidden");
+  }
+
+  async function handleSaveSkuEdit(e) {
+    e.preventDefault();
+    const sku = $("edit-sku-code").value;
+    const updates = {
+      barcodeBox: $("edit-barcode-box").value.trim(),
+      minStock: $("edit-min-stock").value,
+      note: $("edit-note").value.trim()
+    };
+    const imgUrlVal = $("edit-image-url").value.trim();
+    if (imgUrlVal) updates.imageUrl = imgUrlVal;
+
+    try {
+      await Api.updateSkuMeta(sku, updates, state.adminPin);
+      closeModal("modal-sku-edit");
+      Utils.toast("บันทึกข้อมูล " + sku + " เรียบร้อยแล้ว", "success");
+      await loadData(false);
+    } catch (err) {
+      Utils.toast("บันทึกไม่สำเร็จ: " + (err.message || err), "error");
+    }
+  }
+
+  // ---------- TAB 4: Receive PO ----------
+  function renderAdminReceive(container) {
+    const skuOpts = state.db.skus
+      .map(
+        (s) =>
+          '<option value="' +
+          Utils.escapeHtml(s.SKU) +
+          '">' +
+          Utils.escapeHtml(s.SKU + " — " + s.Item_Name + " (" + s.Unit + ")") +
+          "</option>"
+      )
+      .join("");
+
+    const recRows =
+      state.db.receives.length === 0
+        ? '<tr><td colspan="7" class="text-center muted">ยังไม่มีประวัติรับเข้า</td></tr>'
+        : state.db.receives
+            .slice(0, 30)
+            .map(
+              (r) =>
+                "<tr>" +
+                "<td><strong>" +
+                Utils.escapeHtml(r.PO_No) +
+                "</strong></td>" +
+                "<td>" +
+                Utils.escapeHtml(r.Date) +
+                "</td>" +
+                '<td><span class="sku-chip">' +
+                Utils.escapeHtml(r.Lot_ID) +
+                "</span></td>" +
+                "<td>" +
+                Utils.escapeHtml(r.SKU) +
+                " — " +
+                Utils.escapeHtml(r.Item_Name) +
+                "</td>" +
+                '<td class="text-right">' +
+                Utils.formatInt(r.Qty_In) +
+                "</td>" +
+                '<td class="text-right">' +
+                Utils.formatMoney(r.Unit_Price) +
+                "</td>" +
+                '<td class="text-right">' +
+                Utils.formatMoney(r.Total_Price) +
+                "</td></tr>"
+            )
+            .join("");
+
+    container.innerHTML =
+      '<div class="card" style="margin-bottom:14px;">' +
+      '<h3 style="margin:0 0 12px;color:#1F3A5F;">📥 บันทึกรับวัสดุเข้าคลัง (สร้างล็อต FIFO ใหม่)</h3>' +
+      '<form id="form-receive-po">' +
+      '<div class="form-grid-2">' +
+      '<div class="form-group"><label class="form-label">เลขที่ใบตรวจรับ / PO *</label><input type="text" id="rec-po" class="form-input" placeholder="เช่น PO-2569-015" required /></div>' +
+      '<div class="form-group"><label class="form-label">วันที่รับเข้า *</label><input type="date" id="rec-date" class="form-input" value="' +
+      Utils.todayISO() +
+      '" required /></div>' +
+      '<div class="form-group"><label class="form-label">รายการวัสดุ (SKU) *</label><select id="rec-sku" class="form-select" required>' +
+      skuOpts +
+      "</select></div>" +
+      '<div class="form-group"><label class="form-label">แท็กล็อต/ไตรมาส *</label><input type="text" id="rec-tag" class="form-input" value="Q1-70" placeholder="เช่น Q1-69, Q2-69" required /></div>' +
+      '<div class="form-group"><label class="form-label">จำนวนที่รับเข้า *</label><input type="number" id="rec-qty" class="form-input" min="1" value="10" required /></div>' +
+      '<div class="form-group"><label class="form-label">ราคาต่อหน่วย (บาท) *</label><input type="number" id="rec-price" class="form-input" min="0" step="0.01" placeholder="0.00" required /></div>' +
+      "</div>" +
+      '<button type="submit" class="btn btn-primary btn-lg btn-block">➕ บันทึกรับเข้าคลัง</button>' +
+      "</form></div>" +
+      '<div class="table-wrap"><table class="data-table navy-head"><thead><tr>' +
+      "<th>เลขที่ PO</th><th>วันที่</th><th>Lot_ID</th><th>รายการ</th>" +
+      '<th class="text-right">จำนวนรับ</th><th class="text-right">ราคา/หน่วย</th><th class="text-right">ราคารวม</th>' +
+      "</tr></thead><tbody>" +
+      recRows +
+      "</tbody></table></div>";
+
+    $("form-receive-po").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await Api.receiveStock(
+          {
+            poNo: $("rec-po").value.trim(),
+            date: $("rec-date").value,
+            sku: $("rec-sku").value,
+            lotTag: $("rec-tag").value.trim(),
+            qty: Number($("rec-qty").value),
+            unitPrice: Number($("rec-price").value)
+          },
+          state.adminPin
+        );
+        Utils.toast("รับเข้าสำเร็จ! สร้างล็อตใหม่ " + (res.lotId || ""), "success", 3800);
+        await loadData(false);
+      } catch (err) {
+        Utils.toast("รับเข้าไม่สำเร็จ: " + (err.message || err), "error");
+      }
+    });
+  }
+
+  // ---------- TAB 5: QR Code Labels Generator (A4 Print) ----------
+  function renderAdminLabels(container) {
+    const cats = (global.APP_CONFIG && global.APP_CONFIG.CATEGORIES) || [];
+    const visibleSkus = state.db.skus.filter(
+      (s) => state.labelCat === "ALL" || s.Category === state.labelCat
+    );
+
+    if (state.selectedLabelSkus.size === 0 && visibleSkus.length > 0) {
+      // เลือก 8 รายการแรกเป็นตัวอย่างเริ่มต้น
+      visibleSkus.slice(0, 8).forEach((s) => state.selectedLabelSkus.add(s.SKU));
+    }
+
+    const previewSkus = state.db.skus.filter((s) => state.selectedLabelSkus.has(s.SKU));
+
+    container.innerHTML =
+      '<div class="info-banner">🖨️ เลือกรายการที่ต้องการพิมพ์ป้ายติดหน้าตู้ — QR Code จะฝังลิงก์ <code>' +
+      Utils.escapeHtml(Utils.getBaseWebUrl()) +
+      '?sku=รหัสวัสดุ</code> เพื่อให้สแกนด้วยกล้องมือถือทั่วไปได้ทันที!</div>' +
+      '<div class="card" style="margin-bottom:14px;">' +
+      '<div class="filter-row">' +
+      '<select id="label-cat-select" class="form-select" style="width:auto;height:40px;font-size:13.5px;">' +
+      '<option value="ALL">ทุกหมวดหมู่ (82 รายการ)</option>' +
+      cats
+        .map(
+          (c) =>
+            '<option value="' +
+            Utils.escapeHtml(c.id) +
+            '" ' +
+            (state.labelCat === c.id ? "selected" : "") +
+            ">" +
+            Utils.escapeHtml(c.label) +
+            "</option>"
+        )
+        .join("") +
+      "</select>" +
+      '<select id="label-cols-select" class="form-select" style="width:auto;height:40px;font-size:13.5px;">' +
+      '<option value="2" ' +
+      (state.labelCols === 2 ? "selected" : "") +
+      ">2 คอลัมน์ (ป้ายใหญ่ ~8 ป้าย/A4)</option>" +
+      '<option value="3" ' +
+      (state.labelCols === 3 ? "selected" : "") +
+      ">3 คอลัมน์ (ประหยัดกระดาษ ~12 ป้าย/A4)</option>" +
+      "</select>" +
+      '<button id="btn-label-select-all" class="btn btn-outline btn-sm">เลือกทั้งหมดในหมวด</button>' +
+      '<button id="btn-label-clear" class="btn btn-outline btn-sm">ล้างที่เลือก</button>' +
+      '<button id="btn-print-labels" class="btn btn-primary btn-sm">🖨️ สั่งพิมพ์ป้าย A4 (' +
+      previewSkus.length +
+      ")</button>" +
+      "</div>" +
+      '<div style="max-height:170px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px;display:flex;flex-wrap:wrap;gap:6px;">' +
+      visibleSkus
+        .map((s) => {
+          const checked = state.selectedLabelSkus.has(s.SKU);
+          return (
+            '<label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;background:' +
+            (checked ? "#E6F4F4" : "#F8FAFC") +
+            ';border:1px solid #CBD5E1;padding:4px 8px;border-radius:8px;cursor:pointer;">' +
+            '<input type="checkbox" data-lbl-chk="' +
+            Utils.escapeHtml(s.SKU) +
+            '" ' +
+            (checked ? "checked" : "") +
+            " />" +
+            "<strong>" +
+            Utils.escapeHtml(s.SKU) +
+            "</strong> " +
+            Utils.escapeHtml(s.Item_Name) +
+            "</label>"
+          );
+        })
+        .join("") +
+      "</div></div>" +
+      '<div class="section-mini-title">ตัวอย่างป้ายที่จะพิมพ์ (' +
+      previewSkus.length +
+      " ป้าย)</div>" +
+      '<div id="label-preview-grid" class="label-preview-grid">' +
+      (previewSkus.length === 0
+        ? '<div class="empty-state" style="grid-column:1/-1;">กรุณาติ๊กเลือกอย่างน้อย 1 รายการ</div>'
+        : previewSkus
+            .slice(0, 16)
+            .map((s) => {
+              const imgUrl = Utils.normalizeImageUrl(s.Image_URL);
+              const catMeta = Utils.getCategoryMeta(s.Category);
+              return (
+                '<div class="qr-label-card">' +
+                '<div class="qr-label-head">งานการเงิน กองคลัง (ม.ร.)</div>' +
+                '<div class="qr-label-visuals">' +
+                '<div class="qr-label-photo">' +
+                (imgUrl ? '<img src="' + Utils.escapeHtml(imgUrl) + '" />' : catMeta.icon) +
+                "</div>" +
+                '<div class="qr-label-qr" data-qr-sku="' +
+                Utils.escapeHtml(s.SKU) +
+                '"></div></div>' +
+                '<div class="qr-label-sku">' +
+                Utils.escapeHtml(s.SKU) +
+                "</div>" +
+                '<div class="qr-label-name">' +
+                Utils.escapeHtml(s.Item_Name) +
+                "</div></div>"
+              );
+            })
+            .join("")) +
+      "</div>";
+
+    // Render QR previews
+    if (typeof global.QRCode !== "undefined") {
+      container.querySelectorAll("[data-qr-sku]").forEach((el) => {
+        const sku = el.getAttribute("data-qr-sku");
+        new global.QRCode(el, {
+          text: Utils.buildQrTargetUrl(sku),
+          width: 112,
+          height: 112,
+          correctLevel: global.QRCode.CorrectLevel.M
+        });
+      });
+    }
+
+    $("label-cat-select").addEventListener("change", (e) => {
+      state.labelCat = e.target.value;
+      renderAdminLabels(container);
+    });
+    $("label-cols-select").addEventListener("change", (e) => {
+      state.labelCols = parseInt(e.target.value, 10) || 2;
+    });
+    $("btn-label-select-all").addEventListener("click", () => {
+      visibleSkus.forEach((s) => state.selectedLabelSkus.add(s.SKU));
+      renderAdminLabels(container);
+    });
+    $("btn-label-clear").addEventListener("click", () => {
+      state.selectedLabelSkus.clear();
+      renderAdminLabels(container);
+    });
+    container.querySelectorAll("[data-lbl-chk]").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        const sku = chk.getAttribute("data-lbl-chk");
+        if (chk.checked) state.selectedLabelSkus.add(sku);
+        else state.selectedLabelSkus.delete(sku);
+        renderAdminLabels(container);
+      });
+    });
+    $("btn-print-labels").addEventListener("click", () => {
+      if (previewSkus.length === 0) {
+        Utils.toast("กรุณาเลือกอย่างน้อย 1 รายการก่อนสั่งพิมพ์", "warning");
+        return;
+      }
+      printQrLabels(previewSkus);
+    });
+  }
+
+  function printQrLabels(skuList) {
+    setPageOrientation("portrait", "6mm");
+    const area = $("print-area");
+    area.innerHTML =
+      '<div class="print-labels-grid ' +
+      (state.labelCols === 3 ? "cols-3" : "") +
+      '">' +
+      skuList
+        .map((s) => {
+          const imgUrl = Utils.normalizeImageUrl(s.Image_URL);
+          const catMeta = Utils.getCategoryMeta(s.Category);
+          return (
+            '<div class="print-label-item">' +
+            '<div class="print-label-org">งานการเงิน กองคลัง (ม.ร.) • สแกนเพื่อเบิก</div>' +
+            '<div class="print-label-media">' +
+            '<div class="print-label-photo">' +
+            (imgUrl ? '<img src="' + Utils.escapeHtml(imgUrl) + '" />' : catMeta.icon) +
+            "</div>" +
+            '<div class="print-label-qr" data-print-qr="' +
+            Utils.escapeHtml(s.SKU) +
+            '"></div></div>' +
+            '<div class="print-label-sku">' +
+            Utils.escapeHtml(s.SKU) +
+            "</div>" +
+            '<div class="print-label-name">' +
+            Utils.escapeHtml(s.Item_Name) +
+            "</div>" +
+            '<div class="print-label-unit">หน่วยนับ: ' +
+            Utils.escapeHtml(s.Unit) +
+            "</div></div>"
+          );
+        })
+        .join("") +
+      "</div>";
+
+    if (typeof global.QRCode !== "undefined") {
+      area.querySelectorAll("[data-print-qr]").forEach((el) => {
+        new global.QRCode(el, {
+          text: Utils.buildQrTargetUrl(el.getAttribute("data-print-qr")),
+          width: 140,
+          height: 140,
+          correctLevel: global.QRCode.CorrectLevel.M
+        });
+      });
+    }
+
+    setTimeout(() => window.print(), 350);
+  }
+
+  // ---------- TAB 6: Official Reports & Excel Export (NO IMAGES IN TABLES) ----------
+  function renderAdminReports(container) {
+    let sumBal = 0;
+    let sumVal = 0;
+    const rows = state.db.lots
+      .map((l, idx) => {
+        sumBal += Number(l.Balance_Qty) || 0;
+        sumVal += Number(l.Balance_Value) || 0;
+        return (
+          "<tr>" +
+          '<td class="text-center">' +
+          (idx + 1) +
+          "</td>" +
+          "<td>" +
+          Utils.escapeHtml(l.Lot_ID) +
+          "</td>" +
+          "<td>" +
+          Utils.escapeHtml(l.SKU) +
+          "</td>" +
+          "<td>" +
+          Utils.escapeHtml(l.Item_Name_Orig) +
+          "</td>" +
+          '<td class="text-center">' +
+          Utils.escapeHtml(l.Unit) +
+          "</td>" +
+          '<td class="text-right">' +
+          Utils.formatInt(l.Balance_Qty) +
+          "</td>" +
+          '<td class="text-right">' +
+          Utils.formatMoney(l.Unit_Price) +
+          "</td>" +
+          '<td class="text-right">' +
+          Utils.formatMoney(l.Balance_Value) +
+          "</td></tr>"
+        );
+      })
+      .join("");
+
+    container.innerHTML =
+      '<div class="card" style="margin-bottom:14px;">' +
+      '<h3 style="margin:0 0 8px;color:#1F3A5F;">📑 รายงานราชการ (1.1) แบบทะเบียนวัสดุ &amp; Export Excel</h3>' +
+      '<p class="muted" style="margin:0 0 12px;font-size:13.5px;">ตารางสะอาด <strong>ไม่มีรูปภาพปน</strong> สำหรับกระทบยอดเอกสารซื้อเข้า (PO) และเสนอผู้อำนวยการกองคลังลงนาม</p>' +
+      '<div class="btn-row">' +
+      '<button id="btn-export-xlsx" class="btn btn-success btn-lg">📊 Export Excel (.xlsx)</button>' +
+      '<button id="btn-print-report" class="btn btn-primary btn-lg">🖨️ พิมพ์ A4 แนวนอน</button>' +
+      "</div></div>" +
+      '<div class="table-wrap">' +
+      '<table class="data-table navy-head">' +
+      "<thead><tr>" +
+      '<th class="text-center">ลำดับ</th><th>Lot_ID</th><th>SKU</th><th>รายการวัสดุ (ตามล็อต)</th>' +
+      '<th class="text-center">หน่วย</th><th class="text-right">คงเหลือตามระบบ</th>' +
+      '<th class="text-right">ราคา/หน่วย</th><th class="text-right">มูลค่า (บาท)</th>' +
+      "</tr></thead><tbody>" +
+      rows +
+      "</tbody><tfoot><tr>" +
+      '<td colspan="5" class="text-right">รวมทั้งหมด (' +
+      state.db.lots.length +
+      " ล็อต)</td>" +
+      '<td class="text-right">' +
+      Utils.formatInt(sumBal) +
+      "</td><td></td>" +
+      '<td class="text-right">' +
+      Utils.formatMoney(sumVal) +
+      "</td></tr></tfoot></table></div>";
+
+    $("btn-export-xlsx").addEventListener("click", () => Utils.exportToExcel(state.db));
+    $("btn-print-report").addEventListener("click", () => printOfficialReport());
+  }
+
+  function printOfficialReport() {
+    setPageOrientation("landscape", "8mm");
+    let sumBal = 0;
+    let sumVal = 0;
+    const rows = state.db.lots
+      .map((l, idx) => {
+        sumBal += Number(l.Balance_Qty) || 0;
+        sumVal += Number(l.Balance_Value) || 0;
+        return (
+          "<tr>" +
+          '<td style="text-align:center;">' +
+          (idx + 1) +
+          "</td>" +
+          "<td>" +
+          Utils.escapeHtml(l.Lot_ID) +
+          "</td>" +
+          "<td>" +
+          Utils.escapeHtml(l.SKU) +
+          "</td>" +
+          "<td>" +
+          Utils.escapeHtml(l.Item_Name_Orig) +
+          "</td>" +
+          '<td style="text-align:center;">' +
+          Utils.escapeHtml(l.Unit) +
+          "</td>" +
+          '<td style="text-align:right;">' +
+          Utils.formatInt(l.Balance_Qty) +
+          "</td>" +
+          '<td style="text-align:right;">' +
+          Utils.formatMoney(l.Unit_Price) +
+          "</td>" +
+          '<td style="text-align:right;">' +
+          Utils.formatMoney(l.Balance_Value) +
+          "</td>" +
+          "<td></td><td></td><td></td></tr>"
+        );
+      })
+      .join("");
+
+    const fy = (global.APP_CONFIG && global.APP_CONFIG.FISCAL_YEAR) || "2569";
+    $("print-area").innerHTML =
+      '<div class="official-report">' +
+      "<h1>ใบสรุปการรับ-จ่ายและกระทบยอดเอกสารซื้อเข้า — (1.1) แบบทะเบียนวัสดุ</h1>" +
+      '<div class="report-sub">' +
+      Utils.escapeHtml((global.APP_CONFIG && global.APP_CONFIG.ORG_FULL_NAME) || "") +
+      " | ประจำปีงบประมาณ พ.ศ. " +
+      fy +
+      " | วันที่พิมพ์: " +
+      Utils.formatThaiDateShort(Utils.nowTimestamp()) +
+      "</div>" +
+      '<table class="official-table">' +
+      "<thead><tr>" +
+      '<th style="width:36px;">ลำดับ</th>' +
+      '<th style="width:78px;">Lot_ID</th>' +
+      '<th style="width:58px;">SKU</th>' +
+      "<th>รายการวัสดุ (ตามล็อต/ราคาจริง)</th>" +
+      '<th style="width:48px;">หน่วย</th>' +
+      '<th style="width:62px;">คงเหลือระบบ</th>' +
+      '<th style="width:68px;">ราคา/หน่วย</th>' +
+      '<th style="width:78px;">มูลค่า (บาท)</th>' +
+      '<th style="width:52px;">นับจริง</th>' +
+      '<th style="width:48px;">ผลต่าง</th>' +
+      '<th style="width:90px;">หมายเหตุ/PO</th>' +
+      "</tr></thead><tbody>" +
+      rows +
+      "</tbody><tfoot><tr>" +
+      '<td colspan="5" style="text-align:right;">รวมทั้งหมด (' +
+      state.db.lots.length +
+      " ล็อต)</td>" +
+      '<td style="text-align:right;">' +
+      Utils.formatInt(sumBal) +
+      "</td><td></td>" +
+      '<td style="text-align:right;">' +
+      Utils.formatMoney(sumVal) +
+      "</td><td colspan='3'></td></tr></tfoot></table>" +
+      '<div class="signature-row">' +
+      '<div><div class="sig-line">ลงชื่อ................................................</div><div>(ผู้จัดทำ / ผู้ดูแลวัสดุ)</div><div>วันที่......../......../' +
+      fy +
+      "</div></div>" +
+      '<div><div class="sig-line">ลงชื่อ................................................</div><div>(ผู้ตรวจสอบ / หัวหน้างานการเงิน)</div><div>วันที่......../......../' +
+      fy +
+      "</div></div>" +
+      '<div><div class="sig-line">ลงชื่อ................................................</div><div>(ผู้เห็นชอบ / ผู้อำนวยการกองคลัง)</div><div>วันที่......../......../' +
+      fy +
+      "</div></div>" +
+      "</div></div>";
+
+    setTimeout(() => window.print(), 250);
+  }
+
+  function setPageOrientation(orientation, margin) {
+    let styleEl = document.getElementById("dynamic-page-style");
+    if (!styleEl) {
+      styleEl = document.createElement("style");
+      styleEl.id = "dynamic-page-style";
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = "@media print { @page { size: A4 " + orientation + "; margin: " + margin + "; } }";
+  }
+
+  // ---------- TAB 7: Audit Log ----------
+  function renderAdminAudit(container) {
+    const rows =
+      state.db.audits.length === 0
+        ? '<tr><td colspan="6" class="text-center muted">ยังไม่มีประวัติ</td></tr>'
+        : state.db.audits
+            .slice(0, 120)
+            .map(
+              (a) =>
+                "<tr>" +
+                '<td style="white-space:nowrap;">' +
+                Utils.escapeHtml(Utils.formatThaiDateShort(a.Timestamp)) +
+                "</td>" +
+                "<td><strong>" +
+                Utils.escapeHtml(a.User_Action) +
+                "</strong></td>" +
+                "<td>" +
+                Utils.escapeHtml(a.Target_Sheet) +
+                "</td>" +
+                '<td><span class="sku-chip">' +
+                Utils.escapeHtml(a.Target_ID) +
+                "</span></td>" +
+                '<td style="max-width:200px;word-break:break-word;font-size:12px;">' +
+                Utils.escapeHtml(a.Old_Value) +
+                "</td>" +
+                '<td style="max-width:240px;word-break:break-word;font-size:12px;">' +
+                Utils.escapeHtml(a.New_Value) +
+                "</td></tr>"
+            )
+            .join("");
+
+    container.innerHTML =
+      '<div class="info-banner">🛡️ <strong>Audit Log (Append-Only):</strong> ระบบบันทึกทุกการเปลี่ยนสถานะ การตัดสต็อก FIFO การรับเข้า และ Soft Rollback อัตโนมัติ (ห้ามลบแถวข้อมูล)</div>' +
+      '<div class="table-wrap"><table class="data-table navy-head"><thead><tr>' +
+      "<th>เวลา</th><th>การกระทำ</th><th>ชีต</th><th>รหัสเป้าหมาย</th><th>ค่าเดิม</th><th>ค่าใหม่</th>" +
+      "</tr></thead><tbody>" +
+      rows +
+      "</tbody></table></div>";
+  }
+})(window);

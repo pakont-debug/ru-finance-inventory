@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#1F3A5F" />
+  <title>ระบบเบิก-จ่ายวัสดุ งานการเงิน กองคลัง (ม.ร.)</title>
+
+  <!-- Google Fonts: Noto Sans Thai (UI) & Sarabun (รายงานราชการสำหรับพิมพ์) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700;800&family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- ================= TOP HEADER ================= -->
+  <header class="app-header no-print">
+    <div class="header-inner">
+      <div class="brand" id="btn-brand-home" role="button" tabindex="0" aria-label="กลับหน้าหลัก">
+        <div class="brand-logo" aria-hidden="true">คลัง</div>
+        <div class="brand-text">
+          <div class="brand-title">ระบบเบิก-จ่ายวัสดุ</div>
+          <div class="brand-sub">งานการเงิน กองคลัง (ม.ร.)</div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <span id="conn-badge" class="conn-badge conn-demo" title="สถานะการเชื่อมต่อฐานข้อมูล">
+          โหมดทดลอง
+        </span>
+        <button id="btn-refresh" class="icon-btn" title="รีเฟรชข้อมูล" aria-label="รีเฟรชข้อมูล">
+          🔄
+        </button>
+        <button id="btn-admin-toggle" class="admin-pill-btn" aria-label="เข้าสู่โหมดเจ้าหน้าที่">
+          🔒 เจ้าหน้าที่
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ================= MAIN VIEWPORT ================= -->
+  <main id="app-main" class="app-main no-print">
+
+    <!-- ---------- VIEW 1: REQUESTER HOME (3 ปุ่มใหญ่ชัดเจน) ---------- -->
+    <section id="view-home" class="view active">
+      <div class="hero-card">
+        <div class="hero-badge">ประจำปีงบประมาณ พ.ศ. 2569</div>
+        <h1 class="hero-title">ต้องการเบิกวัสดุอะไรครับ?</h1>
+        <p class="hero-desc">เลือกวิธีที่สะดวกที่สุด — ไม่ต้องจำรหัส ไม่ต้องกรอกราคาล็อต</p>
+      </div>
+
+      <!-- ปุ่มใหญ่ 1: สแกน QR / บาร์โค้ดกล่อง -->
+      <div class="big-action-stack">
+        <button id="btn-go-scan" class="big-action-btn action-primary">
+          <div class="action-icon-wrap">📷</div>
+          <div class="action-text">
+            <div class="action-title">สแกน QR / บาร์โค้ดกล่อง</div>
+            <div class="action-sub">ส่องป้ายหน้าตู้ หรือบาร์โค้ดข้างกล่องวัสดุ</div>
+          </div>
+          <div class="action-arrow">›</div>
+        </button>
+
+        <!-- ปุ่มใหญ่ 2: เลือกจากรูป (Gallery View) -->
+        <button id="btn-go-gallery" class="big-action-btn action-secondary">
+          <div class="action-icon-wrap">🖼️</div>
+          <div class="action-text">
+            <div class="action-title">เลือกจากรูปวัสดุ</div>
+            <div class="action-sub">ดูรูป แยกตาม 4 หมวดหมู่ แตะเลือกได้เลย</div>
+          </div>
+          <div class="action-arrow">›</div>
+        </button>
+      </div>
+
+      <!-- ปุ่มด่วนหมวดหมู่ -->
+      <div class="quick-cats">
+        <div class="section-mini-title">เลือกดูตามหมวดหมู่</div>
+        <div id="home-cat-grid" class="home-cat-grid"></div>
+      </div>
+
+      <!-- ปุ่ม 3: กรอกมือ (สำรองสุดท้าย ซ่อนไว้ด้านล่าง) -->
+      <div class="manual-fallback-wrap">
+        <button id="btn-open-manual" class="manual-link-btn">
+          ✍️ สแกนไม่ติด หรือหาไม่เจอ? <strong>กดกรอกมือ (สำรองสุดท้าย)</strong>
+        </button>
+      </div>
+    </section>
+
+    <!-- ---------- VIEW 2: QR / BARCODE SCANNER ---------- -->
+    <section id="view-scan" class="view">
+      <div class="sub-header-bar">
+        <button class="back-btn" data-nav="home">← กลับหน้าหลัก</button>
+        <h2 class="sub-title">สแกน QR / บาร์โค้ดกล่อง</h2>
+      </div>
+
+      <div class="scanner-card">
+        <div id="qr-reader" class="qr-reader-box"></div>
+        <div id="scanner-status" class="scanner-status">กำลังเตรียมกล้อง...</div>
+        <div class="scanner-controls">
+          <button id="btn-scanner-restart" class="btn btn-teal">🔄 เปิดกล้องใหม่</button>
+          <button class="btn btn-outline" data-nav="gallery">🖼️ เลือกจากรูปแทน</button>
+        </div>
+      </div>
+
+      <div class="card manual-code-card">
+        <div class="card-label">หรือพิมพ์รหัส SKU / บาร์โค้ดกล่อง</div>
+        <form id="form-manual-code" class="inline-form">
+          <input
+            type="text"
+            id="input-scan-code"
+            class="form-input"
+            placeholder="เช่น OFF-001, IT-003 หรือเลขบาร์โค้ด"
+            autocomplete="off"
+          />
+          <button type="submit" class="btn btn-primary">ค้นหา</button>
+        </form>
+        <div class="hint-text">ตัวอย่างทดสอบ:
+          <button type="button" class="chip-sample" data-quick-sku="OFF-001">OFF-001</button>
+          <button type="button" class="chip-sample" data-quick-sku="OFF-025">OFF-025</button>
+          <button type="button" class="chip-sample" data-quick-sku="IT-003">IT-003</button>
+          <button type="button" class="chip-sample" data-quick-sku="ELC-002">ELC-002</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------- VIEW 3: GALLERY VIEW (2 คอลัมน์บนมือถือ) ---------- -->
+    <section id="view-gallery" class="view">
+      <div class="sub-header-bar">
+        <button class="back-btn" data-nav="home">← กลับหน้าหลัก</button>
+        <h2 class="sub-title">เลือกวัสดุจากรูป</h2>
+        <button class="mini-scan-btn" data-nav="scan">📷 สแกน</button>
+      </div>
+
+      <div class="gallery-toolbar">
+        <div class="search-box">
+          <span class="search-icon">🔍</span>
+          <input
+            type="search"
+            id="gallery-search"
+            class="search-input"
+            placeholder="ค้นหาชื่อวัสดุ เช่น ปากกา, คลิปดำ, หมึก..."
+          />
+          <button id="gallery-search-clear" class="search-clear hidden" aria-label="ล้างคำค้นหา">✕</button>
+        </div>
+
+        <div id="gallery-cat-tabs" class="cat-tabs"></div>
+      </div>
+
+      <div id="gallery-count" class="gallery-count-bar">แสดง 0 รายการ</div>
+      <div id="gallery-grid" class="gallery-grid"></div>
+
+      <div class="manual-fallback-wrap">
+        <button id="btn-open-manual-gallery" class="manual-link-btn">
+          ✍️ หาของที่ต้องการไม่เจอ? <strong>กดกรอกมือ (สำรองสุดท้าย)</strong>
+        </button>
+      </div>
+    </section>
+
+    <!-- ---------- VIEW 4: ADMIN CONSOLE ---------- -->
+    <section id="view-admin" class="view">
+      <div class="admin-topbar">
+        <div>
+          <h2 class="admin-title">โหมดเจ้าหน้าที่ (Admin)</h2>
+          <div class="admin-sub">จัดการอนุมัติ FIFO • รูปภาพ • รับเข้า • ป้าย QR • รายงานราชการ</div>
+        </div>
+        <div class="admin-top-actions">
+          <button id="btn-admin-exit" class="btn btn-outline btn-sm">← หน้าผู้เบิก</button>
+          <button id="btn-admin-logout" class="btn btn-danger-soft btn-sm">ล็อก</button>
+        </div>
+      </div>
+
+      <div class="admin-tabs-scroll">
+        <div id="admin-tabs" class="admin-tabs">
+          <button class="admin-tab active" data-admin-tab="dashboard">📊 ภาพรวม</button>
+          <button class="admin-tab" data-admin-tab="issues">
+            ✅ อนุมัติจ่าย <span id="badge-pending-tab" class="tab-badge hidden">0</span>
+          </button>
+          <button class="admin-tab" data-admin-tab="photos">📷 จัดการรูป</button>
+          <button class="admin-tab" data-admin-tab="receive">📥 รับเข้า (PO)</button>
+          <button class="admin-tab" data-admin-tab="labels">🖨️ ป้าย QR</button>
+          <button class="admin-tab" data-admin-tab="reports">📑 รายงาน/Excel</button>
+          <button class="admin-tab" data-admin-tab="audit">🛡️ Audit Log</button>
+        </div>
+      </div>
+
+      <div id="admin-panel-content" class="admin-panel-content"></div>
+    </section>
+
+  </main>
+
+  <!-- ================= MODAL 1: ยืนยันการเบิก (1 หน้าจอจบ) ================= -->
+  <div id="modal-confirm" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="confirm-item-name">
+    <div class="modal-sheet">
+      <button class="modal-close" id="btn-close-confirm" aria-label="ปิดหน้าต่าง">✕</button>
+
+      <div id="confirm-step-form">
+        <div class="confirm-header">
+          <div id="confirm-thumb" class="confirm-thumb"></div>
+          <div class="confirm-meta">
+            <div class="confirm-sku-row">
+              <span id="confirm-sku" class="sku-chip">OFF-001</span>
+              <span id="confirm-status-badge" class="status-pill status-normal">ปกติ</span>
+            </div>
+            <h3 id="confirm-item-name" class="confirm-item-name">ปากกาน้ำเงิน</h3>
+            <div id="confirm-stock-text" class="confirm-stock-text">คงเหลือ 157 ด้าม</div>
+          </div>
+        </div>
+
+        <form id="form-confirm-issue" class="confirm-form">
+          <div class="form-group">
+            <label class="form-label">จำนวนที่ต้องการเบิก (<span id="confirm-unit">ด้าม</span>)</label>
+            <div class="qty-stepper">
+              <button type="button" id="btn-qty-minus" class="stepper-btn" aria-label="ลดจำนวน">−</button>
+              <input type="number" id="input-qty" class="stepper-input" value="1" min="1" inputmode="numeric" />
+              <button type="button" id="btn-qty-plus" class="stepper-btn" aria-label="เพิ่มจำนวน">+</button>
+            </div>
+            <div class="qty-quick-row">
+              <button type="button" class="qty-chip" data-qty="1">1</button>
+              <button type="button" class="qty-chip" data-qty="2">2</button>
+              <button type="button" class="qty-chip" data-qty="5">5</button>
+              <button type="button" class="qty-chip" data-qty="10">10</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="select-requester">ชื่อผู้เบิก</label>
+            <select id="select-requester" class="form-select" required></select>
+            <input
+              type="text"
+              id="input-requester-other"
+              class="form-input hidden mt-8"
+              placeholder="พิมพ์ชื่อ-นามสกุล ผู้เบิก"
+            />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="input-issue-note">หมายเหตุ (ถ้ามี)</label>
+            <input type="text" id="input-issue-note" class="form-input" placeholder="เช่น ใช้ในงานประชุม..." />
+          </div>
+
+          <div id="confirm-out-warning" class="warn-box hidden">
+            ⚠️ รายการนี้สต็อกในระบบเป็น 0 — ระบบยังบันทึกคำขอสถานะ <strong>รออนุมัติ</strong> ให้เจ้าหน้าที่ตรวจสอบได้
+          </div>
+
+          <button type="submit" id="btn-submit-issue" class="btn btn-success btn-block btn-lg">
+            ✅ ยืนยันการเบิก
+          </button>
+        </form>
+      </div>
+
+      <!-- Success State -->
+      <div id="confirm-step-success" class="success-state hidden">
+        <div class="success-icon">🎉</div>
+        <h3 class="success-title">ส่งรายการเบิกเรียบร้อยแล้ว!</h3>
+        <div id="success-summary" class="success-summary"></div>
+        <div class="success-note">สถานะ: <strong>รออนุมัติ</strong> — เจ้าหน้าที่จะดำเนินการตัดสต็อกเมื่อจ่ายของจริง</div>
+        <div class="success-actions">
+          <button id="btn-success-scan" class="btn btn-teal btn-block">📷 สแกนรายการถัดไป</button>
+          <button id="btn-success-gallery" class="btn btn-primary btn-block">🖼️ เลือกจากรูปต่อ</button>
+          <button id="btn-success-home" class="btn btn-outline btn-block">กลับหน้าหลัก</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 2: กรอกมือ (Manual Fallback) ================= -->
+  <div id="modal-manual" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <button class="modal-close" id="btn-close-manual" aria-label="ปิดหน้าต่าง">✕</button>
+      <h3 class="modal-title">✍️ กรอกรายการเบิกมือ (สำรองสุดท้าย)</h3>
+      <p class="modal-desc">ใช้เมื่อสแกนไม่ติดหรือหาในรูปไม่เจอ รายการนี้จะติดแท็ก <strong>Manual</strong> สถานะ <strong>รออนุมัติ</strong> ให้เจ้าหน้าที่ตรวจสอบก่อนจ่าย</p>
+
+      <form id="form-manual-issue" class="confirm-form">
+        <div class="form-group">
+          <label class="form-label" for="manual-item-name">ชื่อวัสดุที่ต้องการเบิก *</label>
+          <input type="text" id="manual-item-name" class="form-input" placeholder="เช่น ปากกาลูกลื่น สีน้ำเงิน" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="manual-sku-opt">ผูกกับรหัส SKU (ถ้าทราบ ไม่บังคับ)</label>
+          <select id="manual-sku-opt" class="form-select"></select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="manual-qty">จำนวนที่เบิก *</label>
+          <input type="number" id="manual-qty" class="form-input" min="1" value="1" required inputmode="numeric" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="manual-requester">ชื่อผู้เบิก *</label>
+          <select id="manual-requester" class="form-select" required></select>
+          <input type="text" id="manual-requester-other" class="form-input hidden mt-8" placeholder="พิมพ์ชื่อ-นามสกุล ผู้เบิก" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="manual-note">หมายเหตุ / ลักษณะวัสดุ</label>
+          <input type="text" id="manual-note" class="form-input" placeholder="เช่น ยี่ห้อ/ขนาดที่หยิบไป" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block btn-lg">ส่งคำขอเบิก (รออนุมัติ)</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 3: Admin PIN Lock ================= -->
+  <div id="modal-pin" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-sheet modal-sm">
+      <button class="modal-close" id="btn-close-pin" aria-label="ปิดหน้าต่าง">✕</button>
+      <div class="pin-header">
+        <div class="pin-icon">🔐</div>
+        <h3>เข้าสู่โหมดเจ้าหน้าที่</h3>
+        <p>กรอกรหัส PIN เพื่อจัดการสต็อกและอนุมัติจ่าย</p>
+      </div>
+      <form id="form-pin" class="pin-form">
+        <input
+          type="password"
+          id="input-pin"
+          class="pin-input"
+          inputmode="numeric"
+          maxlength="8"
+          placeholder="••••"
+          autocomplete="off"
+          required
+        />
+        <div id="pin-error" class="pin-error hidden"></div>
+        <button type="submit" class="btn btn-primary btn-block btn-lg">ปลดล็อก</button>
+        <div class="pin-hint">ค่าเริ่มต้น (แก้ไขได้ใน <code>js/config.js</code> และ <code>Code.gs</code>): <strong>1234</strong></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 4: แก้ไข SKU / บาร์โค้ด / ลิงก์รูป ================= -->
+  <div id="modal-sku-edit" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <button class="modal-close" id="btn-close-sku-edit" aria-label="ปิดหน้าต่าง">✕</button>
+      <h3 class="modal-title" id="sku-edit-title">แก้ไขข้อมูลวัสดุ</h3>
+      <form id="form-sku-edit" class="confirm-form">
+        <input type="hidden" id="edit-sku-code" />
+        <div class="form-group">
+          <label class="form-label" for="edit-barcode-box">บาร์โค้ดกล่องโรงงาน (Barcode_Box)</label>
+          <input type="text" id="edit-barcode-box" class="form-input" placeholder="เช่น 8851234567890" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="edit-image-url">ลิงก์รูปภาพโดยตรง (Image_URL)</label>
+          <input type="url" id="edit-image-url" class="form-input" placeholder="https://..." />
+          <div class="hint-text">ใช้สำหรับรูปที่ค้นจากเน็ต (WEB) หรือลิงก์ Google Drive โดยตรง</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="edit-min-stock">จุดสั่งซื้อขั้นต่ำ (Min_Stock)</label>
+          <input type="number" id="edit-min-stock" class="form-input" min="0" inputmode="numeric" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="edit-note">หมายเหตุ</label>
+          <input type="text" id="edit-note" class="form-input" />
+        </div>
+        <button type="submit" class="btn btn-teal btn-block btn-lg">💾 บันทึกการแก้ไข</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 5: ยืนยันการอนุมัติจ่าย FIFO ================= -->
+  <div id="modal-fifo-approve" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <button class="modal-close" id="btn-close-fifo" aria-label="ปิดหน้าต่าง">✕</button>
+      <h3 class="modal-title">✅ ยืนยันอนุมัติจ่าย (ตัดสต็อก FIFO)</h3>
+      <div id="fifo-preview-body" class="fifo-preview-body"></div>
+      <div class="form-group mt-12">
+        <label class="form-label" for="fifo-admin-note">หมายเหตุเจ้าหน้าที่ (ถ้ามี)</label>
+        <input type="text" id="fifo-admin-note" class="form-input" placeholder="เช่น จ่ายให้ผู้เบิกเรียบร้อย" />
+      </div>
+      <div class="btn-row mt-12">
+        <button type="button" id="btn-cancel-fifo" class="btn btn-outline">ยกเลิก</button>
+        <button type="button" id="btn-confirm-fifo" class="btn btn-success">✅ ยืนยันตัดสต็อก</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= PRINT SURFACE (ซ่อนบนหน้าจอ แสดงเฉพาะตอนสั่งพิมพ์) ================= -->
+  <div id="print-area" class="print-only"></div>
+
+  <!-- Hidden file input สำหรับถ่ายรูป / อัปโหลดรูปของ Admin -->
+  <input type="file" id="admin-photo-input" accept="image/*" capture="environment" class="hidden" />
+
+  <!-- Toast container -->
+  <div id="toast-container" class="toast-container no-print"></div>
+
+  <!-- ================= CDN Libraries ================= -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+
+  <!-- ================= App Modules ================= -->
+  <script src="./js/config.js"></script>
+  <script src="./js/utils.js"></script>
+  <script src="./js/fifo.js"></script>
+  <script src="./js/seed-data.js"></script>
+  <script src="./js/api.js"></script>
+  <script src="./js/scanner.js"></script>
+  <script src="./js/app.js" defer></script>
+</body>
+</html>
