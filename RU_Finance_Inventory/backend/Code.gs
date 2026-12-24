@@ -29,7 +29,7 @@ const CONFIG = {
   ADMIN_PIN: "1234",
 
   // URL หน้าเว็บ GitHub Pages สำหรับสร้างลิงก์ QR Code
-  GITHUB_PAGES_URL: "https://pakonkook-glitch.github.io/ru-finance-inventory/",
+  GITHUB_PAGES_URL: "https://pakont-debug.github.io/ru-finance-inventory/RU_Finance_Inventory/",
 
   // จำนวนวันที่เก็บไฟล์ Backup ย้อนหลัง
   BACKUP_RETENTION_DAYS: 30,
@@ -146,7 +146,7 @@ function handleSubmitIssue(payload) {
     const ss = getSpreadsheet();
     const issueSheet = ensureSheet(ss, CONFIG.SHEETS.ISSUE);
     const itemName = String(payload.itemName || "").trim();
-    const requester = String(payload.requester || "").trim();
+    const requester = String(payload.requesterName || payload.requester || "").trim();
     const qty = Number(payload.qty) || 0;
     const method = String(payload.method || "Gallery").trim();
     const sku = String(payload.sku || "MANUAL").trim();
@@ -682,7 +682,7 @@ function setupSheets() {
       color: "#1F3A5F",
       headers: [
         "Timestamp", "Issue_ID", "Lot_ID", "SKU", "Item_Name",
-        "Qty_Issued", "Requester", "Status", "Method", "Note"
+        "Qty_Issued", "ชื่อผู้เบิก", "Status", "Method", "Note"
       ]
     },
     {
@@ -796,9 +796,15 @@ function readLotsFromSheet(ss) {
     });
 }
 
+function ensureIssueRequesterHeader(sheet) {
+  const cell = sheet.getRange(getDataStartRow(sheet) - 1, 7);
+  if (String(cell.getValue()).trim() === "Requester") cell.setValue("ชื่อผู้เบิก");
+}
+
 function readIssuesFromSheet(ss) {
   const sheet = ss.getSheetByName(CONFIG.SHEETS.ISSUE);
   if (!sheet) return [];
+  ensureIssueRequesterHeader(sheet);
   const startRow = getDataStartRow(sheet);
   const lastRow = sheet.getLastRow();
   if (lastRow < startRow) return [];
@@ -816,6 +822,7 @@ function readIssuesFromSheet(ss) {
         Item_Name: String(r[4] || "").trim(),
         Qty_Issued: Number(r[5]) || 0,
         Requester: String(r[6] || "").trim(),
+        requesterName: String(r[6] || "").trim(),
         Status: String(r[7] || "รออนุมัติ").trim(),
         Method: String(r[8] || "Gallery").trim(),
         Note: String(r[9] || "").trim()

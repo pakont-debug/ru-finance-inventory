@@ -41,18 +41,12 @@
   });
 
   function populateRequesterDropdowns() {
-    const list = (global.APP_CONFIG && global.APP_CONFIG.REQUESTERS) || [];
-    const html =
-      '<option value="">-- เลือกชื่อผู้เบิก --</option>' +
-      list
-        .map(function (name) {
-          return '<option value="' + Utils.escapeHtml(name) + '">' + Utils.escapeHtml(name) + "</option>";
-        })
-        .join("") +
-      '<option value="__OTHER__">อื่นๆ (พิมพ์ชื่อเอง)</option>';
-
-    $("select-requester").innerHTML = html;
-    $("manual-requester").innerHTML = html;
+    const names = new Set((global.APP_CONFIG && global.APP_CONFIG.REQUESTERS) || []);
+    const last = localStorage.getItem("ru_fin_last_requester");
+    if (last) names.add(last);
+    $("requester-list").innerHTML = Array.from(names)
+      .map((name) => '<option value="' + Utils.escapeHtml(name) + '"></option>')
+      .join("");
   }
 
   function populateManualSkuDropdown() {
@@ -222,9 +216,6 @@
     $("btn-open-manual").addEventListener("click", openManualModal);
     $("btn-open-manual-gallery").addEventListener("click", openManualModal);
     $("btn-close-manual").addEventListener("click", () => closeModal("modal-manual"));
-    $("manual-requester").addEventListener("change", (e) => {
-      $("manual-requester-other").classList.toggle("hidden", e.target.value !== "__OTHER__");
-    });
     $("form-manual-issue").addEventListener("submit", handleSubmitManualIssue);
 
     // Confirm Requisition Modal
@@ -235,9 +226,6 @@
       c.addEventListener("click", () => {
         $("input-qty").value = c.getAttribute("data-qty");
       });
-    });
-    $("select-requester").addEventListener("change", (e) => {
-      $("input-requester-other").classList.toggle("hidden", e.target.value !== "__OTHER__");
     });
     $("form-confirm-issue").addEventListener("submit", handleSubmitConfirmIssue);
     $("btn-success-scan").addEventListener("click", () => {
@@ -502,13 +490,7 @@
 
     // จำชื่อผู้เบิกล่าสุดไว้ในเครื่อง เพื่อความสะดวก
     const lastReq = localStorage.getItem("ru_fin_last_requester") || "";
-    if (lastReq && Array.from($("select-requester").options).some((o) => o.value === lastReq)) {
-      $("select-requester").value = lastReq;
-    } else {
-      $("select-requester").value = "";
-    }
-    $("input-requester-other").value = "";
-    $("input-requester-other").classList.add("hidden");
+    $("select-requester").value = lastReq;
 
     $("confirm-step-form").classList.remove("hidden");
     $("confirm-step-success").classList.add("hidden");
@@ -525,10 +507,7 @@
     if (!state.activeSku) return;
 
     const qty = parseInt($("input-qty").value, 10) || 0;
-    let requester = $("select-requester").value;
-    if (requester === "__OTHER__") {
-      requester = $("input-requester-other").value.trim();
-    }
+    const requester = $("select-requester").value.trim();
     if (qty <= 0) {
       Utils.toast("จำนวนที่เบิกต้องอย่างน้อย 1", "warning");
       return;
@@ -547,14 +526,13 @@
         sku: state.activeSku.SKU,
         itemName: state.activeSku.Item_Name,
         qty: qty,
-        requester: requester,
+        requesterName: requester,
         method: state.activeMethod,
         note: $("input-issue-note").value.trim()
       });
 
-      if ($("select-requester").value !== "__OTHER__") {
-        localStorage.setItem("ru_fin_last_requester", requester);
-      }
+      localStorage.setItem("ru_fin_last_requester", requester);
+      populateRequesterDropdowns();
 
       $("success-summary").innerHTML =
         "<div><strong>รหัสใบเบิก:</strong> " +
@@ -595,7 +573,7 @@
   function openManualModal() {
     $("form-manual-issue").reset();
     $("manual-qty").value = "1";
-    $("manual-requester-other").classList.add("hidden");
+    $("manual-requester").value = localStorage.getItem("ru_fin_last_requester") || "";
     $("modal-manual").classList.remove("hidden");
   }
 
@@ -604,8 +582,7 @@
     const itemName = $("manual-item-name").value.trim();
     const skuCode = $("manual-sku-opt").value;
     const qty = parseInt($("manual-qty").value, 10) || 1;
-    let requester = $("manual-requester").value;
-    if (requester === "__OTHER__") requester = $("manual-requester-other").value.trim();
+    const requester = $("manual-requester").value.trim();
     const note = $("manual-note").value.trim();
 
     if (!itemName || !requester) {
@@ -618,10 +595,12 @@
         sku: skuCode || "MANUAL",
         itemName: itemName,
         qty: qty,
-        requester: requester,
+        requesterName: requester,
         method: "Manual",
         note: note
       });
+      localStorage.setItem("ru_fin_last_requester", requester);
+      populateRequesterDropdowns();
       closeModal("modal-manual");
       Utils.toast("ส่งคำขอกรอกมือ " + (res.issueId || "") + " (รออนุมัติ) เรียบร้อยแล้ว", "success", 3800);
       await loadData(false);
@@ -874,7 +853,7 @@
                 "</strong> หน่วย</div>" +
                 '<div class="issue-meta">' +
                 "👤 " +
-                Utils.escapeHtml(r.Requester) +
+                Utils.escapeHtml(r.requesterName || r.Requester || "") +
                 " • 🏷️ " +
                 Utils.escapeHtml(r.Method) +
                 " • 🕒 " +
@@ -952,7 +931,7 @@
       "<div><strong>ใบเบิก:</strong> " +
       Utils.escapeHtml(issue.Issue_ID) +
       " • <strong>ผู้เบิก:</strong> " +
-      Utils.escapeHtml(issue.Requester) +
+      Utils.escapeHtml(issue.requesterName || issue.Requester || "") +
       "</div>" +
       "<div><strong>รายการ:</strong> " +
       Utils.escapeHtml(issue.Item_Name) +

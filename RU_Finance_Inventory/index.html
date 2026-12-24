@@ -224,13 +224,7 @@
 
           <div class="form-group">
             <label class="form-label" for="select-requester">ชื่อผู้เบิก</label>
-            <select id="select-requester" class="form-select" required></select>
-            <input
-              type="text"
-              id="input-requester-other"
-              class="form-input hidden mt-8"
-              placeholder="พิมพ์ชื่อ-นามสกุล ผู้เบิก"
-            />
+            <input type="text" id="select-requester" class="form-input" required list="requester-list" placeholder="พิมพ์ชื่อ-นามสกุล ผู้เบิก" />
           </div>
 
           <div class="form-group">
@@ -285,8 +279,7 @@
         </div>
         <div class="form-group">
           <label class="form-label" for="manual-requester">ชื่อผู้เบิก *</label>
-          <select id="manual-requester" class="form-select" required></select>
-          <input type="text" id="manual-requester-other" class="form-input hidden mt-8" placeholder="พิมพ์ชื่อ-นามสกุล ผู้เบิก" />
+          <input type="text" id="manual-requester" class="form-input" required list="requester-list" placeholder="พิมพ์ชื่อ-นามสกุล ผู้เบิก" />
         </div>
         <div class="form-group">
           <label class="form-label" for="manual-note">หมายเหตุ / ลักษณะวัสดุ</label>
@@ -392,5 +385,6 @@
   <script src="./js/api.js"></script>
   <script src="./js/scanner.js"></script>
   <script src="./js/app.js" defer></script>
+  <datalist id="requester-list"></datalist>
 </body>
 </html>

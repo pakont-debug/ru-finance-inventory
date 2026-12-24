@@ -19,11 +19,11 @@ window.APP_CONFIG = {
   // === การเชื่อมต่อ Backend (Google Apps Script Web App URL) ===
   // ปล่อยเป็น "" เพื่อใช้งานโหมดทดลอง (Local Demo) โดยใช้ข้อมูลจริง 82 SKU / 114 ล็อต ที่เก็บในเบราว์เซอร์
   // เมื่อวาง URL เช่น "https://script.google.com/macros/s/AKfycb.../exec" ระบบจะเชื่อมต่อออนไลน์ทันที
-  API_URL: "",
+  API_URL: "https://script.google.com/macros/s/AKfycbxUUSCE7sjKI6P40eXm9_KG2s-fiLWauAkmClQVIiabnGw7-LJn8wScVFaXOUcfaEp9/exec",
 
   // === URL ของเว็บ GitHub Pages สำหรับฝังในป้าย QR Code ===
   // หากปล่อยว่าง ระบบจะใช้ URL ปัจจุบันของเบราว์เซอร์ (window.location.origin + pathname) โดยอัตโนมัติ
-  GITHUB_PAGES_URL: "https://pakont-debug.github.io/ru-finance-inventory/",
+  GITHUB_PAGES_URL: "https://pakont-debug.github.io/ru-finance-inventory/RU_Finance_Inventory/",
 
   // === รหัส PIN สำหรับเข้าโหมดเจ้าหน้าที่ (Admin) ===
   // แนะนำให้เปลี่ยนเป็น PIN เฉพาะของหน่วยงานก่อนใช้งานจริง

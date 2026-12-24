@@ -169,7 +169,8 @@
       SKU: payload.sku || "MANUAL",
       Item_Name: payload.itemName,
       Qty_Issued: Number(payload.qty) || 1,
-      Requester: payload.requester,
+      Requester: payload.requesterName || payload.requester || "",
+      requesterName: payload.requesterName || payload.requester || "",
       Status: "รออนุมัติ",
       Method: payload.method || "Gallery",
       Note: payload.note || ""
