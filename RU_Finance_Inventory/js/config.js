@@ -19,7 +19,7 @@ window.APP_CONFIG = {
   // === การเชื่อมต่อ Backend (Google Apps Script Web App URL) ===
   // ปล่อยเป็น "" เพื่อใช้งานโหมดทดลอง (Local Demo) โดยใช้ข้อมูลจริง 82 SKU / 114 ล็อต ที่เก็บในเบราว์เซอร์
   // เมื่อวาง URL เช่น "https://script.google.com/macros/s/AKfycb.../exec" ระบบจะเชื่อมต่อออนไลน์ทันที
-  API_URL: "https://script.google.com/macros/s/AKfycbyL6dc4pPGKTezrverrjpXSyMtmz3iiH2_ifsMNhRtqLvzD8W8YwQmM33L9PBh7Gvbk/exec";
+  API_URL: "https://script.google.com/macros/s/AKfycbyL6dc4pPGKTezrverrjpXSyMtmz3iiH2_ifsMNhRtqLvzD8W8YwQmM33L9PBh7Gvbk/exec",
 
   // === URL ของเว็บ GitHub Pages สำหรับฝังในป้าย QR Code ===
   // หากปล่อยว่าง ระบบจะใช้ URL ปัจจุบันของเบราว์เซอร์ (window.location.origin + pathname) โดยอัตโนมัติ
