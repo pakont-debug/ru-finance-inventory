@@ -179,6 +179,7 @@
           <button class="admin-tab" data-admin-tab="receive">📥 รับเข้า (PO)</button>
           <button class="admin-tab" data-admin-tab="labels">🖨️ ป้าย QR</button>
           <button class="admin-tab" data-admin-tab="reports">📑 รายงาน/Excel</button>
+          <button class="admin-tab" data-admin-tab="requesters">👤 ผู้เบิก</button>
           <button class="admin-tab" data-admin-tab="audit">🛡️ Audit Log</button>
         </div>
       </div>
@@ -224,7 +225,10 @@
 
           <div class="form-group">
             <label class="form-label" for="select-requester">ชื่อผู้เบิก</label>
-            <input type="text" id="select-requester" class="form-input" required list="requester-list" placeholder="พิมพ์ชื่อ-นามสกุล ผู้เบิก" />
+            <div class="req-combo">
+              <input type="text" id="select-requester" class="form-input" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="menu-requester" autocomplete="off" placeholder="ค้นหาชื่อเรียก หรือชื่อ-นามสกุล" required />
+              <ul id="menu-requester" class="req-menu hidden" role="listbox"></ul>
+            </div>
           </div>
 
           <div class="form-group">
@@ -279,7 +283,10 @@
         </div>
         <div class="form-group">
           <label class="form-label" for="manual-requester">ชื่อผู้เบิก *</label>
-          <input type="text" id="manual-requester" class="form-input" required list="requester-list" placeholder="พิมพ์ชื่อ-นามสกุล ผู้เบิก" />
+          <div class="req-combo">
+            <input type="text" id="manual-requester" class="form-input" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="menu-manual" autocomplete="off" placeholder="ค้นหาชื่อเรียก หรือชื่อ-นามสกุล" required />
+            <ul id="menu-manual" class="req-menu hidden" role="listbox"></ul>
+          </div>
         </div>
         <div class="form-group">
           <label class="form-label" for="manual-note">หมายเหตุ / ลักษณะวัสดุ</label>
@@ -385,6 +392,6 @@
   <script src="./js/api.js"></script>
   <script src="./js/scanner.js"></script>
   <script src="./js/app.js" defer></script>
-  <datalist id="requester-list"></datalist>
+
 </body>
 </html>
