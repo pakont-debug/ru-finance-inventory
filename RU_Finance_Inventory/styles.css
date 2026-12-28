@@ -1487,3 +1487,8 @@ tr.dash-sku:focus {
   }
   .sig-line { margin-bottom: 2mm; }
 }
+
+/* Issue dialog: keep controls inside the sheet and make the requester list visible. */
+.stepper-input { min-width: 0; width: 0; }
+.req-combo > .form-input { padding-right: 40px; }
+.req-combo::after { content: "▾"; position: absolute; right: 14px; top: 10px; color: var(--navy); font-size: 20px; pointer-events: none; }

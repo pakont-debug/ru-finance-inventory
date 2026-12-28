@@ -111,7 +111,7 @@
     }
 
     function renderMenu() {
-      const q = input.value.trim().toLowerCase();
+      const q = findRequesterByLabel(input.value) ? "" : input.value.trim().toLowerCase();
       const items = activeRequesters().filter(function (r) {
         if (!q) return true;
         const blob = (String(r.nick || "") + " " + String(r.fullName || "") + " " + requesterLabel(r)).toLowerCase();
@@ -143,6 +143,7 @@
       menu.classList.remove("hidden");
       input.setAttribute("aria-expanded", "true");
     }
+    input.addEventListener("click", function () { if (menu.classList.contains("hidden")) renderMenu(); });
 
     input.addEventListener("focus", function () {
       hi = -1;
