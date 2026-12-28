@@ -6,7 +6,7 @@
   "use strict";
 
   const state = {
-    db: { skus: [], lots: [], issues: [], receives: [], audits: [], mode: "demo" },
+    db: { skus: [], lots: [], issues: [], receives: [], audits: [], requesters: [], mode: "demo" },
     view: "home",
     galleryCat: "ALL",
     gallerySearch: "",
@@ -14,10 +14,18 @@
     adminPin: "",
     adminUnlocked: false,
     issueFilter: "รออนุมัติ",
+    issuePerson: "",
+    reqQuery: "",
     photoFilter: "MISSING",
     photoSearch: "",
     labelCat: "ALL",
     labelCols: 2,
+    dashOpenCats: {},
+    dashOpenSkus: {},
+    dashQuery: {},
+    dashLowOnly: {},
+    dashFocusCat: "",
+    dashFocusPos: 0,
     selectedLabelSkus: new Set(),
     activeSku: null,
     activeMethod: "Gallery",
@@ -35,18 +43,143 @@
     const params = new URLSearchParams(window.location.search);
     state.initialSkuParam = (params.get("sku") || "").trim();
 
-    populateRequesterDropdowns();
+    bindRequesterCombos();
     bindGlobalEvents();
     loadData(true);
   });
 
-  function populateRequesterDropdowns() {
-    const names = new Set((global.APP_CONFIG && global.APP_CONFIG.REQUESTERS) || []);
-    const last = localStorage.getItem("ru_fin_last_requester");
-    if (last) names.add(last);
-    $("requester-list").innerHTML = Array.from(names)
-      .map((name) => '<option value="' + Utils.escapeHtml(name) + '"></option>')
-      .join("");
+  function activeRequesters() {
+    return (state.db.requesters || []).filter(function (r) {
+      return String(r.status || "").trim().toLowerCase() === "active";
+    });
+  }
+
+  function requesterLabel(r) {
+    if (!r) return "";
+    if (r.label) return String(r.label);
+    const nick = String(r.nick || "").trim();
+    const fullName = String(r.fullName || "").trim();
+    if (!nick) return "";
+    return fullName ? nick + " (" + fullName + ")" : nick;
+  }
+
+  function issueRequesterText(r) {
+    const nick = String(r.requesterNick || r.Requester_Nick || "").trim();
+    const fullName = String(r.requesterFull || r.Requester_Full || "").trim();
+    if (nick && fullName) return nick + " (" + fullName + ")";
+    if (nick) return nick;
+    return String(r.requesterName || r.Requester || "").trim();
+  }
+
+  function findRequesterByLabel(label) {
+    const text = String(label || "").trim();
+    if (!text) return null;
+    return activeRequesters().find(function (r) { return requesterLabel(r) === text; }) || null;
+  }
+
+  function restoreRequesterInput(inputId) {
+    const input = $(inputId);
+    if (!input) return;
+    const last = localStorage.getItem("ru_fin_last_requester") || "";
+    const found = findRequesterByLabel(last);
+    input.value = found ? requesterLabel(found) : "";
+  }
+
+  function selectedRequester(inputId) {
+    const input = $(inputId);
+    if (!input) return null;
+    return findRequesterByLabel(input.value);
+  }
+
+  function bindRequesterCombo(inputId, menuId) {
+    const input = $(inputId);
+    const menu = $(menuId);
+    if (!input || !menu || input.dataset.bound === "1") return;
+    input.dataset.bound = "1";
+    let hi = -1;
+
+    function closeMenu() {
+      menu.classList.add("hidden");
+      input.setAttribute("aria-expanded", "false");
+    }
+
+    function choose(label) {
+      const found = findRequesterByLabel(label);
+      input.value = found ? requesterLabel(found) : "";
+      hi = -1;
+      closeMenu();
+    }
+
+    function renderMenu() {
+      const q = input.value.trim().toLowerCase();
+      const items = activeRequesters().filter(function (r) {
+        if (!q) return true;
+        const blob = (String(r.nick || "") + " " + String(r.fullName || "") + " " + requesterLabel(r)).toLowerCase();
+        return blob.indexOf(q) >= 0;
+      });
+      if (!items.length) {
+        menu.innerHTML = '<li class="req-empty">ไม่พบชื่อในรายชื่อผู้เบิก</li>';
+      } else {
+        menu.innerHTML = items
+          .map(function (r, i) {
+            return (
+              '<li class="req-option' +
+              (i === hi ? " active" : "") +
+              '" role="option" data-label="' +
+              Utils.escapeHtml(requesterLabel(r)) +
+              '">' +
+              Utils.escapeHtml(requesterLabel(r)) +
+              "</li>"
+            );
+          })
+          .join("");
+        menu.querySelectorAll(".req-option").forEach(function (li) {
+          li.addEventListener("mousedown", function (ev) {
+            ev.preventDefault();
+            choose(li.getAttribute("data-label"));
+          });
+        });
+      }
+      menu.classList.remove("hidden");
+      input.setAttribute("aria-expanded", "true");
+    }
+
+    input.addEventListener("focus", function () {
+      hi = -1;
+      renderMenu();
+    });
+    input.addEventListener("input", function () {
+      hi = -1;
+      renderMenu();
+    });
+    input.addEventListener("blur", function () {
+      const found = findRequesterByLabel(input.value);
+      input.value = found ? requesterLabel(found) : "";
+      closeMenu();
+    });
+    input.addEventListener("keydown", function (ev) {
+      const options = Array.from(menu.querySelectorAll(".req-option"));
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        if (menu.classList.contains("hidden")) renderMenu();
+        hi = Math.min(options.length - 1, hi + 1);
+        renderMenu();
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        hi = Math.max(0, hi - 1);
+        renderMenu();
+      } else if (ev.key === "Enter" && !menu.classList.contains("hidden") && options[hi]) {
+        ev.preventDefault();
+        choose(options[hi].getAttribute("data-label"));
+      } else if (ev.key === "Escape") {
+        closeMenu();
+      }
+    });
+  }
+
+  function bindRequesterCombos() {
+    bindRequesterCombo("select-requester", "menu-requester");
+    bindRequesterCombo("manual-requester", "menu-manual");
   }
 
   function populateManualSkuDropdown() {
@@ -488,9 +621,7 @@
     $("input-issue-note").value = "";
     $("confirm-out-warning").classList.toggle("hidden", Number(skuObj.Total_Balance) > 0);
 
-    // จำชื่อผู้เบิกล่าสุดไว้ในเครื่อง เพื่อความสะดวก
-    const lastReq = localStorage.getItem("ru_fin_last_requester") || "";
-    $("select-requester").value = lastReq;
+    restoreRequesterInput("select-requester");
 
     $("confirm-step-form").classList.remove("hidden");
     $("confirm-step-success").classList.add("hidden");
@@ -507,13 +638,13 @@
     if (!state.activeSku) return;
 
     const qty = parseInt($("input-qty").value, 10) || 0;
-    const requester = $("select-requester").value.trim();
+    const picked = selectedRequester("select-requester");
     if (qty <= 0) {
       Utils.toast("จำนวนที่เบิกต้องอย่างน้อย 1", "warning");
       return;
     }
-    if (!requester) {
-      Utils.toast("กรุณาเลือกหรือกรอกชื่อผู้เบิก", "warning");
+    if (!picked) {
+      Utils.toast("กรุณาเลือกชื่อผู้เบิกจากรายชื่อ", "warning");
       return;
     }
 
@@ -526,13 +657,14 @@
         sku: state.activeSku.SKU,
         itemName: state.activeSku.Item_Name,
         qty: qty,
-        requesterName: requester,
+        requesterName: requesterLabel(picked),
+        requesterNick: picked.nick,
+        requesterFull: picked.fullName || "",
         method: state.activeMethod,
         note: $("input-issue-note").value.trim()
       });
 
-      localStorage.setItem("ru_fin_last_requester", requester);
-      populateRequesterDropdowns();
+      localStorage.setItem("ru_fin_last_requester", requesterLabel(picked));
 
       $("success-summary").innerHTML =
         "<div><strong>รหัสใบเบิก:</strong> " +
@@ -549,7 +681,7 @@
         Utils.escapeHtml(state.activeSku.Unit) +
         "</div>" +
         "<div><strong>ผู้เบิก:</strong> " +
-        Utils.escapeHtml(requester) +
+        Utils.escapeHtml(requesterLabel(picked)) +
         "</div>" +
         "<div><strong>ช่องทาง:</strong> " +
         Utils.escapeHtml(state.activeMethod) +
@@ -573,7 +705,7 @@
   function openManualModal() {
     $("form-manual-issue").reset();
     $("manual-qty").value = "1";
-    $("manual-requester").value = localStorage.getItem("ru_fin_last_requester") || "";
+    restoreRequesterInput("manual-requester");
     $("modal-manual").classList.remove("hidden");
   }
 
@@ -582,11 +714,11 @@
     const itemName = $("manual-item-name").value.trim();
     const skuCode = $("manual-sku-opt").value;
     const qty = parseInt($("manual-qty").value, 10) || 1;
-    const requester = $("manual-requester").value.trim();
+    const picked = selectedRequester("manual-requester");
     const note = $("manual-note").value.trim();
 
-    if (!itemName || !requester) {
-      Utils.toast("กรุณากรอกชื่อวัสดุและผู้เบิกให้ครบถ้วน", "warning");
+    if (!itemName || !picked) {
+      Utils.toast("กรุณากรอกชื่อวัสดุและเลือกชื่อผู้เบิกจากรายชื่อ", "warning");
       return;
     }
 
@@ -595,12 +727,13 @@
         sku: skuCode || "MANUAL",
         itemName: itemName,
         qty: qty,
-        requesterName: requester,
+        requesterName: requesterLabel(picked),
+        requesterNick: picked.nick,
+        requesterFull: picked.fullName || "",
         method: "Manual",
         note: note
       });
-      localStorage.setItem("ru_fin_last_requester", requester);
-      populateRequesterDropdowns();
+      localStorage.setItem("ru_fin_last_requester", requesterLabel(picked));
       closeModal("modal-manual");
       Utils.toast("ส่งคำขอกรอกมือ " + (res.issueId || "") + " (รออนุมัติ) เรียบร้อยแล้ว", "success", 3800);
       await loadData(false);
@@ -666,18 +799,203 @@
       case "audit":
         renderAdminAudit(container);
         break;
+      case "requesters":
+        renderAdminRequesters(container);
+        break;
     }
   }
 
   // ---------- TAB 1: Dashboard ----------
+  function dashReceiveMap() {
+    const map = {};
+    (state.db.receives || []).forEach(function (rec) {
+      const id = String(rec.Lot_ID || "").trim();
+      if (!id) return;
+      if (!map[id]) map[id] = [];
+      map[id].push(rec);
+    });
+    return map;
+  }
+
+  function dashLotCountMap() {
+    const map = {};
+    (state.db.lots || []).forEach(function (lot) {
+      const sku = String(lot.SKU || "").trim();
+      if (!sku) return;
+      map[sku] = (map[sku] || 0) + 1;
+    });
+    return map;
+  }
+
+  function dashSkuMatches(sku, query, lowOnly) {
+    if (lowOnly && sku.Status !== "ใกล้หมด") return false;
+    if (!query) return true;
+    const hay = (sku.Item_Name + " " + sku.SKU + " " + (sku.Barcode_Box || "")).toLowerCase();
+    return hay.indexOf(query) >= 0;
+  }
+
+  function renderDashLotRows(sku, recMap) {
+    const lots = (state.db.lots || [])
+      .filter(function (lot) {
+        return String(lot.SKU || "").trim() === sku.SKU;
+      })
+      .slice()
+      .sort(function (a, b) {
+        return String(a.Lot_ID || "").localeCompare(String(b.Lot_ID || ""), "en", { numeric: true });
+      });
+    if (lots.length === 0) {
+      return '<tr class="dash-lots"><td colspan="8" class="dash-empty">ไม่มีล็อตของวัสดุนี้</td></tr>';
+    }
+    const body = lots
+      .map(function (lot) {
+        const recs = recMap[String(lot.Lot_ID || "").trim()] || [];
+        const dates = [];
+        const pos = [];
+        recs.forEach(function (rec) {
+          const dateText = rec.Date ? Utils.formatThaiDateShort(rec.Date) : "";
+          const po = String(rec.PO_No || "").trim();
+          if (dateText && dates.indexOf(dateText) < 0) dates.push(dateText);
+          if (po && pos.indexOf(po) < 0) pos.push(po);
+        });
+        return (
+          "<tr>" +
+          "<td><span class=\"sku-chip\">" +
+          Utils.escapeHtml(lot.Lot_ID) +
+          "</span></td>" +
+          "<td>" +
+          Utils.escapeHtml(dates.length ? dates.join(", ") : "—") +
+          "</td>" +
+          "<td>" +
+          Utils.escapeHtml(pos.length ? pos.join(", ") : "—") +
+          "</td>" +
+          '<td class="text-right">' +
+          Utils.formatMoney(lot.Unit_Price) +
+          "</td>" +
+          '<td class="text-right">' +
+          Utils.formatInt(lot.Balance_Qty) +
+          " " +
+          Utils.escapeHtml(lot.Unit || sku.Unit || "") +
+          "</td></tr>"
+        );
+      })
+      .join("");
+    return (
+      '<tr class="dash-lots"><td colspan="8">' +
+      '<div class="dash-lot-label">ล็อต FIFO ของ ' +
+      Utils.escapeHtml(sku.SKU) +
+      "</div>" +
+      '<div class="table-wrap dash-inner-wrap"><table class="data-table dash-lot-table"><thead><tr>' +
+      "<th>ล็อต</th><th>วันที่รับเข้า</th><th>เลขที่ PO</th>" +
+      '<th class="text-right">ราคา/หน่วย</th><th class="text-right">คงเหลือ</th>' +
+      "</tr></thead><tbody>" +
+      body +
+      "</tbody></table></div></td></tr>"
+    );
+  }
+
+  function renderDashCategoryDetail(categoryId) {
+    const query = String(state.dashQuery[categoryId] || "").trim().toLowerCase();
+    const lowOnly = !!state.dashLowOnly[categoryId];
+    const lotCounts = dashLotCountMap();
+    const recMap = dashReceiveMap();
+    const skus = (state.db.skus || []).filter(function (sku) {
+      return sku.Category === categoryId && dashSkuMatches(sku, query, lowOnly);
+    });
+    const skuHtml =
+      skus.length === 0
+        ? '<tr><td colspan="8" class="dash-empty">ไม่พบวัสดุตามเงื่อนไขในหมวดนี้</td></tr>'
+        : skus
+            .map(function (sku) {
+              const open = !!state.dashOpenSkus[sku.SKU];
+              const imgUrl = Utils.normalizeImageUrl(sku.Image_URL);
+              const catMeta = Utils.getCategoryMeta(sku.Category);
+              const st = statusBadgeMeta(sku.Status);
+              const thumb = imgUrl
+                ? '<img class="dash-thumb" src="' +
+                  Utils.escapeHtml(imgUrl) +
+                  '" alt="" loading="lazy" />'
+                : '<span class="dash-thumb dash-thumb-empty">' + catMeta.icon + "</span>";
+              const row =
+                '<tr class="dash-sku" data-dash-sku="' +
+                Utils.escapeHtml(sku.SKU) +
+                '" role="button" tabindex="0" aria-expanded="' +
+                (open ? "true" : "false") +
+                '">' +
+                '<td><span class="dash-sku-lead"><span class="dash-caret" aria-hidden="true">' +
+                (open ? "▾" : "▸") +
+                "</span>" +
+                thumb +
+                "</span></td>" +
+                "<td><span class=\"sku-chip\">" +
+                Utils.escapeHtml(sku.SKU) +
+                "</span></td>" +
+                "<td>" +
+                Utils.escapeHtml(sku.Item_Name) +
+                "</td>" +
+                "<td>" +
+                Utils.escapeHtml(sku.Unit) +
+                "</td>" +
+                '<td class="text-right">' +
+                (lotCounts[sku.SKU] || 0) +
+                "</td>" +
+                '<td class="text-right">' +
+                Utils.formatInt(sku.Total_Balance) +
+                "</td>" +
+                '<td class="text-right">' +
+                Utils.formatMoney(sku.Total_Value) +
+                "</td>" +
+                '<td><span class="status-pill ' +
+                st.cls +
+                '">' +
+                st.dot +
+                " " +
+                Utils.escapeHtml(sku.Status) +
+                "</span></td></tr>";
+              return row + (open ? renderDashLotRows(sku, recMap) : "");
+            })
+            .join("");
+
+    return (
+      '<tr class="dash-detail"><td colspan="8">' +
+      '<div class="dash-tools">' +
+      '<input type="search" class="form-input dash-search" data-dash-search="' +
+      Utils.escapeHtml(categoryId) +
+      '" placeholder="ค้นหาชื่อหรือรหัสในหมวดนี้" value="' +
+      Utils.escapeHtml(state.dashQuery[categoryId] || "") +
+      '" />' +
+      '<label class="dash-low-toggle"><input type="checkbox" data-dash-low="' +
+      Utils.escapeHtml(categoryId) +
+      '"' +
+      (lowOnly ? " checked" : "") +
+      " /> เฉพาะใกล้หมด</label>" +
+      '<span class="dash-count">แสดง ' +
+      skus.length +
+      " รายการ</span></div>" +
+      '<div class="table-wrap dash-inner-wrap"><table class="data-table dash-sku-table"><thead><tr>' +
+      "<th>รูป</th><th>SKU</th><th>ชื่อวัสดุ</th><th>หน่วย</th>" +
+      '<th class="text-right">จำนวนล็อต</th><th class="text-right">คงเหลือ</th>' +
+      '<th class="text-right">มูลค่า (บาท)</th><th>สถานะ</th>' +
+      "</tr></thead><tbody>" +
+      skuHtml +
+      "</tbody></table></div></td></tr>"
+    );
+  }
+
   function renderAdminDashboard(container) {
     const sum = FIFO.computeSummary(state.db.skus, state.db.lots, state.db.issues);
 
     const catRows = sum.categories
-      .map(
-        (c) =>
-          "<tr>" +
-          "<td>" +
+      .map(function (c) {
+        const open = !!state.dashOpenCats[c.category];
+        return (
+          '<tr class="dash-cat" data-dash-cat="' +
+          Utils.escapeHtml(c.category) +
+          '" role="button" tabindex="0" aria-expanded="' +
+          (open ? "true" : "false") +
+          '">' +
+          '<td><span class="dash-caret" aria-hidden="true">' +
+          (open ? "▾" : "▸") +
+          "</span> " +
           c.icon +
           " <strong>" +
           Utils.escapeHtml(c.short) +
@@ -707,8 +1025,10 @@
           '<td class="text-right">' +
           (c.lowCount > 0 ? '<span class="status-pill status-low">' + c.lowCount + "</span>" : "0") +
           "</td>" +
-          "</tr>"
-      )
+          "</tr>" +
+          (open ? renderDashCategoryDetail(c.category) : "")
+        );
+      })
       .join("");
 
     const demoBanner =
@@ -791,6 +1111,8 @@
         ? '<div class="mt-16 text-right"><button id="btn-reset-demo" class="btn btn-outline btn-sm">♻️ รีเซ็ตข้อมูลทดลองเป็นค่าเริ่มต้น</button></div>'
         : "");
 
+    bindAdminDash(container);
+
     const resetBtn = $("btn-reset-demo");
     if (resetBtn) {
       resetBtn.addEventListener("click", async () => {
@@ -802,12 +1124,270 @@
     }
   }
 
+  function bindAdminDash(container) {
+    container.querySelectorAll("[data-dash-cat]").forEach(function (row) {
+      const toggle = function () {
+        const id = row.getAttribute("data-dash-cat");
+        if (!id) return;
+        state.dashOpenCats[id] = !state.dashOpenCats[id];
+        state.dashFocusCat = "";
+        renderAdminDashboard(container);
+      };
+      row.addEventListener("click", toggle);
+      row.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          toggle();
+        }
+      });
+    });
+
+    container.querySelectorAll("[data-dash-sku]").forEach(function (row) {
+      const toggle = function () {
+        const sku = row.getAttribute("data-dash-sku");
+        if (!sku) return;
+        state.dashOpenSkus[sku] = !state.dashOpenSkus[sku];
+        state.dashFocusCat = "";
+        renderAdminDashboard(container);
+      };
+      row.addEventListener("click", toggle);
+      row.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          toggle();
+        }
+      });
+    });
+
+    container.querySelectorAll("[data-dash-search]").forEach(function (input) {
+      input.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+      });
+      input.addEventListener("keydown", function (ev) {
+        ev.stopPropagation();
+      });
+      input.addEventListener("input", function () {
+        const id = input.getAttribute("data-dash-search");
+        if (!id) return;
+        state.dashQuery[id] = input.value;
+        state.dashFocusCat = id;
+        state.dashFocusPos = typeof input.selectionStart === "number" ? input.selectionStart : input.value.length;
+        renderAdminDashboard(container);
+      });
+    });
+
+    container.querySelectorAll("[data-dash-low]").forEach(function (box) {
+      box.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+      });
+      box.addEventListener("change", function () {
+        const id = box.getAttribute("data-dash-low");
+        if (!id) return;
+        state.dashLowOnly[id] = !!box.checked;
+        state.dashFocusCat = "";
+        renderAdminDashboard(container);
+      });
+    });
+
+    if (state.dashFocusCat) {
+      const want = state.dashFocusCat;
+      let target = null;
+      container.querySelectorAll("[data-dash-search]").forEach(function (el) {
+        if (el.getAttribute("data-dash-search") === want) target = el;
+      });
+      if (target) {
+        target.focus();
+        const pos = typeof state.dashFocusPos === "number" ? state.dashFocusPos : target.value.length;
+        try {
+          target.setSelectionRange(pos, pos);
+        } catch (err) {
+          /* บางเบราว์เซอร์ไม่ให้ตั้งตำแหน่งเคอร์เซอร์บนช่อง search */
+        }
+      }
+    }
+  }
+
+  function renderAdminRequesters(container) {
+    const q = String(state.reqQuery || "").trim().toLowerCase();
+    const all = state.db.requesters || [];
+    const nickMap = {};
+    const fullMap = {};
+    all.forEach(function (r) {
+      const nick = String(r.nick || "").trim();
+      const full = String(r.fullName || "").trim();
+      if (nick) nickMap[nick] = (nickMap[nick] || 0) + 1;
+      if (full) fullMap[full] = (fullMap[full] || 0) + 1;
+    });
+    const rows = all.filter(function (r) {
+      if (!q) return true;
+      return (String(r.nick || "") + " " + String(r.fullName || "") + " " + requesterLabel(r)).toLowerCase().indexOf(q) >= 0;
+    });
+    const editing = all.find(function (r) { return Number(r.row) === Number(state.reqEditRow); }) || null;
+    const history = q
+      ? (state.db.issues || []).filter(function (i) {
+          return (issueRequesterText(i) + " " + String(i.Item_Name || "")).toLowerCase().indexOf(q) >= 0;
+        })
+      : [];
+
+    const body = rows.length
+      ? rows
+          .map(function (r) {
+            const dup = (nickMap[r.nick] || 0) > 1 || (r.fullName && (fullMap[r.fullName] || 0) > 1);
+            const count = (state.db.issues || []).filter(function (i) {
+              return issueRequesterText(i) === requesterLabel(r) || String(i.requesterNick || i.Requester_Nick || "") === r.nick;
+            }).length;
+            const active = String(r.status || "").toLowerCase() === "active";
+            return (
+              "<tr>" +
+              "<td>" + Utils.escapeHtml(r.nick) + (dup ? ' <span class="status-pill status-low">ซ้ำ</span>' : "") + "</td>" +
+              "<td>" + Utils.escapeHtml(r.fullName || "—") + "</td>" +
+              "<td>" + Utils.escapeHtml(requesterLabel(r)) + "</td>" +
+              "<td>" + (active ? '<span class="status-pill status-normal">Active</span>' : '<span class="status-pill status-cancel">Inactive</span>') + "</td>" +
+              '<td class="text-right">' + count + "</td>" +
+              "<td>" +
+              '<button type="button" class="btn btn-outline btn-sm" data-req-edit="' + r.row + '">แก้ไข</button> ' +
+              '<button type="button" class="btn btn-sm ' + (active ? "btn-danger-soft" : "btn-success") + '" data-req-toggle="' + r.row + '" data-req-next="' + (active ? "Inactive" : "Active") + '">' +
+              (active ? "ปิดใช้งาน" : "เปิดใช้งาน") +
+              "</button></td></tr>"
+            );
+          })
+          .join("")
+      : '<tr><td colspan="6" class="dash-empty">ไม่พบรายชื่อตามคำค้น</td></tr>';
+
+    const histBody = history.length
+      ? history
+          .map(function (i) {
+            return (
+              "<tr><td>" + Utils.escapeHtml(i.Issue_ID) + "</td><td>" +
+              Utils.escapeHtml(Utils.formatThaiDateShort(i.Timestamp)) + "</td><td>" +
+              Utils.escapeHtml(issueRequesterText(i)) + "</td><td>" +
+              Utils.escapeHtml(i.Item_Name) + "</td><td class=\"text-right\">" +
+              Utils.formatInt(i.Qty_Issued) + "</td><td>" +
+              Utils.escapeHtml(i.Status) + "</td></tr>"
+            );
+          })
+          .join("")
+      : "";
+
+    container.innerHTML =
+      '<div class="card" style="margin-bottom:14px;">' +
+      "<h3 style=\"margin:0 0 8px;color:#1F3A5F;\">" + (editing ? "แก้ไขรายชื่อผู้เบิก" : "เพิ่มรายชื่อผู้เบิก") + "</h3>" +
+      '<p class="muted" style="margin:0 0 12px;font-size:13px;">ปิดสถานะได้โดยไม่ลบประวัติการเบิกเดิม รายการในช่องเบิกดึงจากชีต Master_Requesters</p>' +
+      '<form id="form-requester" class="form-grid-2">' +
+      '<input type="hidden" id="req-row" value="' + (editing ? editing.row : "") + '" />' +
+      '<div class="form-group"><label class="form-label" for="req-nick">ชื่อเรียก</label>' +
+      '<input id="req-nick" class="form-input" required value="' + Utils.escapeHtml(editing ? editing.nick : "") + '" /></div>' +
+      '<div class="form-group"><label class="form-label" for="req-full">ชื่อ-นามสกุล</label>' +
+      '<input id="req-full" class="form-input" value="' + Utils.escapeHtml(editing ? editing.fullName || "" : "") + '" placeholder="เว้นว่างได้ถ้าเป็นจุดใช้งาน" /></div>' +
+      '<div class="form-group"><label class="form-label" for="req-status">สถานะ</label>' +
+      '<select id="req-status" class="form-select">' +
+      '<option value="Active"' + (!editing || String(editing.status).toLowerCase() === "active" ? " selected" : "") + ">Active</option>" +
+      '<option value="Inactive"' + (editing && String(editing.status).toLowerCase() !== "active" ? " selected" : "") + ">Inactive</option>" +
+      "</select></div>" +
+      '<div class="form-group" style="display:flex;align-items:flex-end;gap:8px;">' +
+      '<button type="submit" class="btn btn-teal">' + (editing ? "บันทึกการแก้ไข" : "เพิ่มรายชื่อ") + "</button>" +
+      (editing ? '<button type="button" id="btn-req-cancel" class="btn btn-outline">ยกเลิกแก้ไข</button>' : "") +
+      "</div></form></div>" +
+      '<div class="form-group"><label class="form-label" for="req-search">ค้นหารายชื่อหรือประวัติ</label>' +
+      '<input type="search" id="req-search" class="form-input" placeholder="ชื่อเรียก, ชื่อจริง หรือนามสกุล" value="' +
+      Utils.escapeHtml(state.reqQuery || "") + '" /></div>' +
+      '<div class="table-wrap"><table class="data-table"><thead><tr>' +
+      "<th>ชื่อเรียก</th><th>ชื่อ-นามสกุล</th><th>รายการที่แสดง</th><th>สถานะ</th><th class=\"text-right\">ประวัติเบิก</th><th></th>" +
+      "</tr></thead><tbody>" + body + "</tbody></table></div>" +
+      (q
+        ? '<h3 style="margin:16px 0 8px;color:#1F3A5F;">ประวัติการเบิกที่ตรงกับคำค้น (' + history.length + ")</h3>" +
+          (histBody
+            ? '<div class="table-wrap"><table class="data-table navy-head"><thead><tr><th>ใบเบิก</th><th>วันที่</th><th>ผู้เบิก</th><th>วัสดุ</th><th class="text-right">จำนวน</th><th>สถานะ</th></tr></thead><tbody>' +
+              histBody + "</tbody></table></div>"
+            : '<div class="empty-state">ยังไม่มีประวัติการเบิกที่ตรงกับคำค้นนี้</div>')
+        : "");
+
+    const search = $("req-search");
+    if (search) {
+      search.addEventListener("input", function () {
+        state.reqQuery = search.value;
+        const pos = search.selectionStart;
+        renderAdminRequesters(container);
+        const next = $("req-search");
+        if (next) {
+          next.focus();
+          try { next.setSelectionRange(pos, pos); } catch (err) {}
+        }
+      });
+    }
+
+    const form = $("form-requester");
+    if (form) {
+      form.addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        const nick = $("req-nick").value.trim();
+        const fullName = $("req-full").value.trim();
+        const status = $("req-status").value;
+        const row = parseInt($("req-row").value, 10) || 0;
+        if (!nick) {
+          Utils.toast("กรุณาระบุชื่อเรียก", "warning");
+          return;
+        }
+        try {
+          await Api.saveRequester({ row: row, nick: nick, fullName: fullName, status: status }, state.adminPin);
+          state.reqEditRow = 0;
+          Utils.toast(row ? "แก้ไขรายชื่อแล้ว" : "เพิ่มรายชื่อแล้ว", "success");
+          await loadData(false);
+        } catch (err) {
+          Utils.toast(err.message || String(err), "error", 4500);
+        }
+      });
+    }
+
+    const cancelBtn = $("btn-req-cancel");
+    if (cancelBtn) {
+      cancelBtn.addEventListener("click", function () {
+        state.reqEditRow = 0;
+        renderAdminRequesters(container);
+      });
+    }
+
+    container.querySelectorAll("[data-req-edit]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.reqEditRow = parseInt(btn.getAttribute("data-req-edit"), 10) || 0;
+        renderAdminRequesters(container);
+      });
+    });
+
+    container.querySelectorAll("[data-req-toggle]").forEach(function (btn) {
+      btn.addEventListener("click", async function () {
+        const row = parseInt(btn.getAttribute("data-req-toggle"), 10) || 0;
+        const next = btn.getAttribute("data-req-next");
+        try {
+          await Api.setRequesterStatus(row, next, state.adminPin);
+          Utils.toast(next === "Active" ? "เปิดใช้งานรายชื่อแล้ว" : "ปิดใช้งานรายชื่อแล้ว ประวัติเดิมยังอยู่", "success");
+          await loadData(false);
+        } catch (err) {
+          Utils.toast(err.message || String(err), "error", 4500);
+        }
+      });
+    });
+  }
+
   // ---------- TAB 2: Issue Approval & Soft Rollback ----------
   function renderAdminIssues(container) {
     const filters = ["รออนุมัติ", "จ่ายแล้ว", "ยกเลิก", "ทั้งหมด"];
-    const filtered = state.db.issues.filter((i) =>
-      state.issueFilter === "ทั้งหมด" ? true : i.Status === state.issueFilter
-    );
+    const personQ = String(state.issuePerson || "").trim().toLowerCase();
+    const filtered = state.db.issues.filter(function (i) {
+      const statusOk = state.issueFilter === "ทั้งหมด" ? true : i.Status === state.issueFilter;
+      if (!statusOk) return false;
+      if (!personQ) return true;
+      const blob = (
+        issueRequesterText(i) +
+        " " +
+        (i.requesterNick || i.Requester_Nick || "") +
+        " " +
+        (i.requesterFull || i.Requester_Full || "") +
+        " " +
+        (i.Requester || "")
+      ).toLowerCase();
+      return blob.indexOf(personQ) >= 0;
+    });
 
     const cards =
       filtered.length === 0
@@ -853,7 +1433,7 @@
                 "</strong> หน่วย</div>" +
                 '<div class="issue-meta">' +
                 "👤 " +
-                Utils.escapeHtml(r.requesterName || r.Requester || "") +
+                Utils.escapeHtml(issueRequesterText(r)) +
                 " • 🏷️ " +
                 Utils.escapeHtml(r.Method) +
                 " • 🕒 " +
@@ -879,6 +1459,10 @@
             .join("");
 
     container.innerHTML =
+      '<div class="form-group"><label class="form-label" for="issue-person-search">ค้นหาผู้เบิกหรือจุดใช้งาน</label>' +
+      '<input type="search" id="issue-person-search" class="form-input" placeholder="ชื่อเรียก, ชื่อจริง หรือนามสกุล" value="' +
+      Utils.escapeHtml(state.issuePerson || "") +
+      '" /></div>' +
       '<div class="filter-row">' +
       filters
         .map((f) => {
@@ -900,6 +1484,20 @@
       '<div class="issue-list">' +
       cards +
       "</div>";
+
+    const personInput = $("issue-person-search");
+    if (personInput) {
+      personInput.addEventListener("input", function () {
+        state.issuePerson = personInput.value;
+        const pos = personInput.selectionStart;
+        renderAdminIssues(container);
+        const next = $("issue-person-search");
+        if (next) {
+          next.focus();
+          try { next.setSelectionRange(pos, pos); } catch (err) {}
+        }
+      });
+    }
 
     container.querySelectorAll("[data-issue-filter]").forEach((b) => {
       b.addEventListener("click", () => {
@@ -931,7 +1529,7 @@
       "<div><strong>ใบเบิก:</strong> " +
       Utils.escapeHtml(issue.Issue_ID) +
       " • <strong>ผู้เบิก:</strong> " +
-      Utils.escapeHtml(issue.requesterName || issue.Requester || "") +
+      Utils.escapeHtml(issueRequesterText(issue)) +
       "</div>" +
       "<div><strong>รายการ:</strong> " +
       Utils.escapeHtml(issue.Item_Name) +

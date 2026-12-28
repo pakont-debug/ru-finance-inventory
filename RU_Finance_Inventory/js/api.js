@@ -36,6 +36,7 @@
             issues: parsed.issues || [],
             receives: parsed.receives || [],
             audits: parsed.audits || [],
+            requesters: parsed.requesters || [],
             mode: "demo"
           };
         }
@@ -55,6 +56,7 @@
       issues: seed.issues.slice(),
       receives: seed.receives.slice(),
       audits: seed.audits.slice(),
+      requesters: [],
       mode: "demo"
     };
     saveLocalDb(db);
@@ -70,7 +72,8 @@
           lots: db.lots,
           issues: db.issues,
           receives: db.receives,
-          audits: db.audits
+          audits: db.audits,
+          requesters: db.requesters || []
         })
       );
     } catch (e) {
@@ -143,6 +146,7 @@
       issues: d.issues || [],
       receives: d.receives || [],
       audits: d.audits || [],
+      requesters: d.requesters || [],
       mode: "online"
     };
   };
@@ -171,6 +175,10 @@
       Qty_Issued: Number(payload.qty) || 1,
       Requester: payload.requesterName || payload.requester || "",
       requesterName: payload.requesterName || payload.requester || "",
+      Requester_Nick: payload.requesterNick || "",
+      Requester_Full: payload.requesterFull || "",
+      requesterNick: payload.requesterNick || "",
+      requesterFull: payload.requesterFull || "",
       Status: "รออนุมัติ",
       Method: payload.method || "Gallery",
       Note: payload.note || ""
@@ -248,6 +256,11 @@
           Item_Name: target.Item_Name,
           Qty_Issued: alloc.Qty,
           Requester: target.Requester,
+          requesterName: target.requesterName || target.Requester,
+          Requester_Nick: target.Requester_Nick || target.requesterNick || "",
+          Requester_Full: target.Requester_Full || target.requesterFull || "",
+          requesterNick: target.requesterNick || target.Requester_Nick || "",
+          requesterFull: target.requesterFull || target.Requester_Full || "",
           Status: "จ่ายแล้ว",
           Method: target.Method,
           Note: finalNote
@@ -450,6 +463,72 @@
   /**
    * ตรวจ PIN กับ Backend (เมื่อออนไลน์) หรือกับ APP_CONFIG.ADMIN_PIN (โหมด Demo)
    */
+  function requesterLabelLocal(nick, fullName) {
+    const a = String(nick || "").trim();
+    const b = String(fullName || "").trim();
+    if (!a) return "";
+    return b ? a + " (" + b + ")" : a;
+  }
+
+  function assertLocalRequesterUnique(list, nick, fullName, exceptRow) {
+    (list || []).forEach(function (r) {
+      if (exceptRow && Number(r.row) === Number(exceptRow)) return;
+      if (String(r.nick || "").trim() === nick) throw new Error("ชื่อเรียกซ้ำกับรายการที่มีอยู่: " + nick);
+      if (fullName && String(r.fullName || "").trim() === fullName) {
+        throw new Error("ชื่อ-นามสกุลซ้ำกับรายการที่มีอยู่: " + fullName);
+      }
+    });
+  }
+
+  Api.saveRequester = async function (payload, pin) {
+    if (Api.isOnlineMode()) {
+      return postGas({ action: "saveRequester", pin: pin, payload: payload });
+    }
+    const db = loadLocalDb();
+    db.requesters = db.requesters || [];
+    const nick = String(payload.nick || "").trim();
+    const fullName = String(payload.fullName || "").trim();
+    const status = String(payload.status || "Active").trim().toLowerCase() === "active" ? "Active" : "Inactive";
+    const row = parseInt(payload.row, 10) || 0;
+    if (!nick) throw new Error("กรุณาระบุชื่อเรียก");
+    assertLocalRequesterUnique(db.requesters, nick, fullName, row);
+    if (row > 1) {
+      const current = db.requesters.find(function (r) { return Number(r.row) === row; });
+      if (!current) throw new Error("ไม่พบแถวรายชื่อที่ต้องการแก้ไข");
+      current.nick = nick;
+      current.fullName = fullName;
+      current.status = status;
+      current.label = requesterLabelLocal(nick, fullName);
+    } else {
+      const nextRow = db.requesters.reduce(function (max, r) { return Math.max(max, Number(r.row) || 1); }, 1) + 1;
+      db.requesters.push({
+        row: nextRow,
+        nick: nick,
+        fullName: fullName,
+        label: requesterLabelLocal(nick, fullName),
+        status: status
+      });
+    }
+    saveLocalDb(db);
+    return { ok: true };
+  };
+
+  Api.setRequesterStatus = async function (row, status, pin) {
+    if (Api.isOnlineMode()) {
+      return postGas({
+        action: "setRequesterStatus",
+        pin: pin,
+        payload: { row: row, status: status }
+      });
+    }
+    const db = loadLocalDb();
+    const current = (db.requesters || []).find(function (r) { return Number(r.row) === Number(row); });
+    if (!current) throw new Error("ไม่พบรายชื่อที่ต้องการเปลี่ยนสถานะ");
+    current.status = String(status || "").toLowerCase() === "active" ? "Active" : "Inactive";
+    saveLocalDb(db);
+    return { ok: true, status: current.status };
+  };
+
   Api.verifyPin = async function (pin) {
     if (Api.isOnlineMode()) {
       return postGas({ action: "verifyPin", pin: pin });

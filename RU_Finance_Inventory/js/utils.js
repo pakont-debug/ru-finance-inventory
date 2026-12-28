@@ -248,21 +248,68 @@
     }
 
     const wb = global.XLSX.utils.book_new();
-    const fiscal = (global.APP_CONFIG && global.APP_CONFIG.FISCAL_YEAR) || "2569";
+    const fiscal = (global.APP_CONFIG && global.APP_CONFIG.FISCAL_YEAR) || "2570";
+    const reportDate = Utils.formatThaiDateShort(Utils.nowTimestamp());
+
+    const poByLot = {};
+    (data.receives || []).forEach(function (rec) {
+      const lotId = String(rec.Lot_ID || "").trim();
+      const po = String(rec.PO_No || "").trim();
+      if (!lotId || !po) return;
+      if (!poByLot[lotId]) poByLot[lotId] = [];
+      if (poByLot[lotId].indexOf(po) < 0) poByLot[lotId].push(po);
+    });
+    const noteBySku = {};
+    (data.skus || []).forEach(function (sku) {
+      const id = String(sku.SKU || "").trim();
+      if (!id) return;
+      let note = sku.Note == null ? "" : String(sku.Note).trim();
+      // ชีตจริงเก็บหมายเหตุไว้คอลัมน์ Note แต่ API ที่ใช้งานอยู่ส่งข้อความนี้มาใน QR_Target_URL
+      if (!note) {
+        const qr = sku.QR_Target_URL == null ? "" : String(sku.QR_Target_URL).trim();
+        if (qr && !/^https?:\/\//i.test(qr)) note = qr;
+      }
+      if (note) noteBySku[id] = note;
+    });
+
+    // นับจริงมีเฉพาะเมื่อฐานข้อมูลมีค่าจริง ห้ามใส่ 0 หรือยอดคงเหลือแทนช่องว่าง
+    function actualCount(lot) {
+      const keys = ["Count_Qty", "Actual_Qty", "Count_Actual", "Physical_Qty"];
+      let raw;
+      for (let i = 0; i < keys.length; i++) {
+        if (lot[keys[i]] !== undefined && lot[keys[i]] !== null && String(lot[keys[i]]).trim() !== "") {
+          raw = lot[keys[i]];
+          break;
+        }
+      }
+      if (raw === undefined) return null;
+      const n = Number(raw);
+      return isFinite(n) ? n : null;
+    }
+
+    function lotRemark(lot) {
+      const note = noteBySku[String(lot.SKU || "").trim()] || "";
+      const po = (poByLot[String(lot.Lot_ID || "").trim()] || []).join(", ");
+      if (note && po) return note + " | " + po;
+      return note || po || null;
+    }
 
     // 1. Reconciliation_Print (สำหรับกระทบยอดเอกสารซื้อเข้า / เสนอ ผอ.)
     const reconRows = [
       ["ใบสรุปการรับ-จ่ายและกระทบยอดเอกสารซื้อเข้า (1.1) แบบทะเบียนวัสดุ — ประจำปีงบประมาณ พ.ศ. " + fiscal],
       ["หน่วยงาน : " + ((global.APP_CONFIG && global.APP_CONFIG.ORG_FULL_NAME) || "งานการเงิน กองคลัง มหาวิทยาลัยรามคำแหง")],
-      ["วันที่ออกรายงาน : " + Utils.formatThaiDateShort(Utils.nowTimestamp())],
+      ["วันที่ออกรายงาน : " + reportDate],
       [],
       ["ลำดับ", "Lot_ID", "SKU", "หมวดหมู่", "รายการวัสดุ (ตามล็อต)", "ล็อต/ไตรมาส", "หน่วย", "ยอดยกมา", "รับเข้า", "จ่ายเดิม", "จ่ายระบบ", "คงเหลือตามระบบ", "ราคาต่อหน่วย (บาท)", "มูลค่าตามระบบ (บาท)", "นับจริง", "ผลต่าง", "หมายเหตุ/เลขที่ PO"]
     ];
     let sumBal = 0;
     let sumVal = 0;
+    const diffRows = [];
     (data.lots || []).forEach(function (lot, idx) {
       sumBal += Number(lot.Balance_Qty) || 0;
       sumVal += Number(lot.Balance_Value) || 0;
+      const excelRow = 6 + idx;
+      diffRows.push(excelRow);
       reconRows.push([
         idx + 1,
         lot.Lot_ID,
@@ -278,17 +325,29 @@
         Number(lot.Balance_Qty) || 0,
         Utils.round2(lot.Unit_Price),
         Utils.round2(lot.Balance_Value),
-        "",
-        "",
-        ""
+        actualCount(lot),
+        null,
+        lotRemark(lot)
       ]);
     });
     reconRows.push([
       "รวมทั้งหมด", "", "", "", "", "", "",
       "", "", "", "",
-      sumBal, "", Utils.round2(sumVal), "", "", ""
+      sumBal, "", Utils.round2(sumVal), null, null, null
     ]);
     const wsRecon = global.XLSX.utils.aoa_to_sheet(reconRows);
+    diffRows.forEach(function (excelRow) {
+      wsRecon["P" + excelRow] = {
+        t: "n",
+        f: 'IF(O' + excelRow + '="","",O' + excelRow + "-L" + excelRow + ")"
+      };
+    });
+    if (wsRecon["!ref"]) {
+      const range = global.XLSX.utils.decode_range(wsRecon["!ref"]);
+      range.e.c = Math.max(range.e.c, 16);
+      if (diffRows.length) range.e.r = Math.max(range.e.r, diffRows[diffRows.length - 1]);
+      wsRecon["!ref"] = global.XLSX.utils.encode_range(range);
+    }
     wsRecon["!cols"] = [
       { wch: 7 }, { wch: 13 }, { wch: 10 }, { wch: 24 }, { wch: 36 },
       { wch: 16 }, { wch: 9 }, { wch: 10 }, { wch: 10 }, { wch: 10 },
@@ -346,6 +405,9 @@
         SKU: r.SKU,
         Item_Name: r.Item_Name,
         Qty_Issued: Number(r.Qty_Issued) || 0,
+        ชื่อผู้เบิก: r.requesterName || r.Requester || "",
+        ชื่อเรียก: r.requesterNick || r.Requester_Nick || "",
+        "ชื่อ-นามสกุล": r.requesterFull || r.Requester_Full || "",
         Requester: r.Requester,
         Status: r.Status,
         Method: r.Method,
