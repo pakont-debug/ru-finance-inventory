@@ -1268,7 +1268,7 @@
       '<h3 style="margin:0 0 12px;color:#1F3A5F;">📥 บันทึกรับวัสดุเข้าคลัง (สร้างล็อต FIFO ใหม่)</h3>' +
       '<form id="form-receive-po">' +
       '<div class="form-grid-2">' +
-      '<div class="form-group"><label class="form-label">เลขที่ใบตรวจรับ / PO *</label><input type="text" id="rec-po" class="form-input" placeholder="เช่น PO-2569-015" required /></div>' +
+      '<div class="form-group"><label class="form-label">เลขที่ใบตรวจรับ / PO *</label><input type="text" id="rec-po" class="form-input" placeholder="เช่น PO-2570-015" required /></div>' +
       '<div class="form-group"><label class="form-label">วันที่รับเข้า *</label><input type="date" id="rec-date" class="form-input" value="' +
       Utils.todayISO() +
       '" required /></div>' +
@@ -1615,7 +1615,7 @@
       })
       .join("");
 
-    const fy = (global.APP_CONFIG && global.APP_CONFIG.FISCAL_YEAR) || "2569";
+    const fy = (global.APP_CONFIG && global.APP_CONFIG.FISCAL_YEAR) || "2570";
     $("print-area").innerHTML =
       '<div class="official-report">' +
       "<h1>ใบสรุปการรับ-จ่ายและกระทบยอดเอกสารซื้อเข้า — (1.1) แบบทะเบียนวัสดุ</h1>" +

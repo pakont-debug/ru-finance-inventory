@@ -14,7 +14,7 @@ window.APP_CONFIG = {
   ORG_FULL_NAME: "งานการเงิน กองคลัง สำนักงานอธิการบดี มหาวิทยาลัยรามคำแหง",
   APP_TITLE: "ระบบเบิก-จ่ายวัสดุ",
   APP_SUBTITLE: "งานการเงิน กองคลัง (ม.ร.)",
-  FISCAL_YEAR: "2569",
+  FISCAL_YEAR: "2570",
 
   // === การเชื่อมต่อ Backend (Google Apps Script Web App URL) ===
   // ปล่อยเป็น "" เพื่อใช้งานโหมดทดลอง (Local Demo) โดยใช้ข้อมูลจริง 82 SKU / 114 ล็อต ที่เก็บในเบราว์เซอร์
