@@ -1122,6 +1122,92 @@ body {
 .issue-meta { font-size: 12.5px; color: var(--text-muted); line-height: 1.5; }
 .issue-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 
+/* Admin Tab Export Action Bar */
+.admin-tab-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.admin-tab-toolbar-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+/* Batch Approve Selection Bar */
+.batch-bar {
+  position: sticky;
+  top: 58px;
+  z-index: 25;
+  background: #FFFFFF;
+  border: 1.5px solid var(--teal);
+  border-radius: 14px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  box-shadow: var(--shadow-md);
+}
+.batch-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.batch-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--navy);
+  cursor: pointer;
+  user-select: none;
+}
+.batch-chk {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--teal);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.issue-card.is-selected {
+  border-color: var(--teal);
+  background: #F2FAFA;
+  box-shadow: 0 0 0 2px rgba(42, 123, 124, 0.16);
+}
+.issue-check-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.batch-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.batch-preview-card {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--green);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: #F8FBFD;
+}
+.batch-preview-card.is-short {
+  border-left-color: var(--red);
+  background: #FEF6F6;
+}
+
 /* Label selector grid */
 .label-preview-grid {
   display: grid;

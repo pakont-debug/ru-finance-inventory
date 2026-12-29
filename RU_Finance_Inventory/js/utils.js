@@ -451,6 +451,247 @@
   };
 
   /**
+   * Helper สำหรับ Export Excel (.xlsx) แยกเฉพาะหน้าเจ้าหน้าที่ (ไม่มีรูปภาพปนในตาราง)
+   */
+  function saveWorkbook(sheets, fileBaseName) {
+    if (typeof global.XLSX === "undefined") {
+      Utils.toast("ไม่สามารถโหลดตัวสร้างไฟล์ Excel ได้ กรุณาตรวจสอบอินเทอร์เน็ต", "error");
+      return false;
+    }
+    const wb = global.XLSX.utils.book_new();
+    const fiscal = (global.APP_CONFIG && global.APP_CONFIG.FISCAL_YEAR) || "2570";
+    (sheets || []).forEach(function (def) {
+      const ws = def.aoa
+        ? global.XLSX.utils.aoa_to_sheet(def.aoa)
+        : global.XLSX.utils.json_to_sheet(def.rows || []);
+      if (def.cols) ws["!cols"] = def.cols;
+      global.XLSX.utils.book_append_sheet(wb, ws, String(def.name || "Sheet1").slice(0, 31));
+    });
+    const safeName = String(fileBaseName || "รายงาน").replace(/[\\/:*?"<>|]+/g, "_");
+    const fileName = safeName + "_" + fiscal + "_" + Utils.todayISO() + ".xlsx";
+    global.XLSX.writeFile(wb, fileName);
+    Utils.toast("ดาวน์โหลดไฟล์ " + fileName + " เรียบร้อยแล้ว", "success");
+    return true;
+  }
+
+  Utils.exportAdminDashboardExcel = function (data) {
+    const fiscal = (global.APP_CONFIG && global.APP_CONFIG.FISCAL_YEAR) || "2570";
+    const sum = global.FIFO.computeSummary(data.skus || [], data.lots || [], data.issues || []);
+    const catAoa = [
+      ["สรุปภาพรวมทะเบียนวัสดุ แยกตามหมวดหมู่ — ประจำปีงบประมาณ พ.ศ. " + fiscal],
+      ["วันที่ออกรายงาน : " + Utils.formatThaiDateShort(Utils.nowTimestamp())],
+      [],
+      ["หมวดหมู่วัสดุ", "จำนวน SKU", "จำนวนล็อต", "ยอดคงเหลือรวม", "มูลค่าคงเหลือ (บาท)", "รูป WEB", "รูป ADMIN_CAM", "มีรูปแล้ว", "ใกล้หมด", "หมดสต็อก"]
+    ];
+    sum.categories.forEach(function (c) {
+      catAoa.push([
+        c.category, c.skuCount, c.lotCount, c.totalQty, Utils.round2(c.totalValue),
+        c.webCount, c.camCount, c.withPhoto, c.lowCount, c.outCount
+      ]);
+    });
+    catAoa.push([
+      "รวมทั้งหมด", sum.totalSku, sum.totalLots, sum.totalQty, Utils.round2(sum.totalValue),
+      sum.webCount, sum.camCount, sum.totalSku - sum.missingPhoto, sum.lowCount, sum.outCount
+    ]);
+
+    const skuRows = (data.skus || []).map(function (s) {
+      return {
+        SKU: s.SKU,
+        หมวดหมู่: s.Category,
+        ชื่อวัสดุ: s.Item_Name,
+        หน่วยนับ: s.Unit,
+        จุดสั่งซื้อขั้นต่ำ: Number(s.Min_Stock) || 0,
+        คงเหลือรวม: Number(s.Total_Balance) || 0,
+        "มูลค่าคงเหลือ (บาท)": Utils.round2(s.Total_Value),
+        สถานะ: s.Status,
+        แหล่งรูปภาพ: s.Image_Source,
+        มีรูปแล้ว: String(s.Image_URL || "").trim() ? "มีรูป" : "ยังไม่มีรูป"
+      };
+    });
+
+    const lotRows = (data.lots || []).map(function (l) {
+      return {
+        Lot_ID: l.Lot_ID,
+        SKU: l.SKU,
+        หมวดหมู่: l.Category,
+        รายการตามล็อต: l.Item_Name_Orig,
+        ล็อต: l.Lot_Tag,
+        หน่วยนับ: l.Unit,
+        คงเหลือ: Number(l.Balance_Qty) || 0,
+        "ราคา/หน่วย (บาท)": Utils.round2(l.Unit_Price),
+        "มูลค่าคงเหลือ (บาท)": Utils.round2(l.Balance_Value),
+        สถานะล็อต: l.Lot_Status
+      };
+    });
+
+    return saveWorkbook([
+      {
+        name: "Summary_By_Category",
+        aoa: catAoa,
+        cols: [{ wch: 28 }, { wch: 12 }, { wch: 12 }, { wch: 15 }, { wch: 20 }, { wch: 10 }, { wch: 14 }, { wch: 11 }, { wch: 10 }, { wch: 10 }]
+      },
+      { name: "Master_SKU", rows: skuRows },
+      { name: "Stock_Lots_FIFO", rows: lotRows }
+    ], "ภาพรวมวัสดุ_งานการเงิน");
+  };
+
+  Utils.exportAdminIssuesExcel = function (issues, filterLabel) {
+    const rows = (issues || []).map(function (r, idx) {
+      const nick = String(r.requesterNick || r.Requester_Nick || "").trim();
+      const full = String(r.requesterFull || r.Requester_Full || "").trim();
+      return {
+        ลำดับ: idx + 1,
+        เวลาส่งคำขอ: r.Timestamp,
+        รหัสใบเบิก: r.Issue_ID,
+        Lot_ID: r.Lot_ID,
+        SKU: r.SKU,
+        ชื่อวัสดุ: r.Item_Name,
+        จำนวน: Number(r.Qty_Issued) || 0,
+        ผู้เบิก: (nick && full) ? (nick + " (" + full + ")") : (nick || r.requesterName || r.Requester || ""),
+        ชื่อเรียก: nick,
+        "ชื่อ-นามสกุล": full,
+        สถานะ: r.Status,
+        ช่องทางเบิก: r.Method,
+        หมายเหตุ: r.Note || ""
+      };
+    });
+    const suffix = filterLabel ? "_" + filterLabel : "";
+    return saveWorkbook([
+      {
+        name: "Issue_Log",
+        rows: rows,
+        cols: [{ wch: 7 }, { wch: 20 }, { wch: 13 }, { wch: 13 }, { wch: 10 }, { wch: 30 }, { wch: 9 }, { wch: 26 }, { wch: 14 }, { wch: 22 }, { wch: 12 }, { wch: 12 }, { wch: 34 }]
+      }
+    ], "รายการเบิกจ่าย" + suffix);
+  };
+
+  Utils.exportAdminPhotosExcel = function (skus, filterLabel) {
+    const rows = (skus || []).map(function (s, idx) {
+      const hasImg = Boolean(String(s.Image_URL || "").trim());
+      return {
+        ลำดับ: idx + 1,
+        SKU: s.SKU,
+        หมวดหมู่: s.Category,
+        ชื่อวัสดุ: s.Item_Name,
+        หน่วยนับ: s.Unit,
+        แหล่งรูปภาพ: s.Image_Source,
+        สถานะรูป: hasImg ? "มีรูปแล้ว" : "ยังไม่มีรูป",
+        Barcode_Box: s.Barcode_Box || "",
+        Image_URL: String(s.Image_URL || "").startsWith("data:") ? "[รูปโหมดทดลอง]" : (s.Image_URL || ""),
+        หมายเหตุ: s.Note || ""
+      };
+    });
+    const suffix = filterLabel ? "_" + filterLabel : "";
+    return saveWorkbook([
+      {
+        name: "Photo_Status",
+        rows: rows,
+        cols: [{ wch: 7 }, { wch: 10 }, { wch: 24 }, { wch: 34 }, { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 18 }, { wch: 40 }, { wch: 30 }]
+      }
+    ], "จัดการรูปภาพวัสดุ" + suffix);
+  };
+
+  Utils.exportAdminReceivesExcel = function (receives) {
+    const list = receives || [];
+    let sumQty = 0;
+    let sumTotal = 0;
+    const aoa = [
+      ["ประวัติรับวัสดุเข้าคลัง (Receive_Log) — ประจำปีงบประมาณ พ.ศ. " + ((global.APP_CONFIG && global.APP_CONFIG.FISCAL_YEAR) || "2570")],
+      ["วันที่ออกรายงาน : " + Utils.formatThaiDateShort(Utils.nowTimestamp())],
+      [],
+      ["ลำดับ", "เลขที่ PO / ใบตรวจรับ", "วันที่รับเข้า", "Lot_ID", "SKU", "ชื่อรายการวัสดุ", "จำนวนที่รับเข้า", "ราคาต่อหน่วย (บาท)", "ราคารวม (บาท)"]
+    ];
+    list.forEach(function (r, idx) {
+      const q = Number(r.Qty_In) || 0;
+      const tot = Utils.round2(r.Total_Price);
+      sumQty += q;
+      sumTotal += tot;
+      aoa.push([idx + 1, r.PO_No, r.Date, r.Lot_ID, r.SKU, r.Item_Name, q, Utils.round2(r.Unit_Price), tot]);
+    });
+    aoa.push(["รวมทั้งหมด", "", "", "", "", "", sumQty, "", Utils.round2(sumTotal)]);
+    return saveWorkbook([
+      {
+        name: "Receive_Log",
+        aoa: aoa,
+        cols: [{ wch: 7 }, { wch: 20 }, { wch: 13 }, { wch: 13 }, { wch: 10 }, { wch: 36 }, { wch: 14 }, { wch: 18 }, { wch: 16 }]
+      }
+    ], "รับเข้าคลัง_PO");
+  };
+
+  Utils.exportAdminLabelsExcel = function (skus, filterLabel) {
+    const rows = (skus || []).map(function (s, idx) {
+      return {
+        ลำดับ: idx + 1,
+        SKU: s.SKU,
+        หมวดหมู่: s.Category,
+        ชื่อวัสดุ: s.Item_Name,
+        หน่วยนับ: s.Unit,
+        Barcode_Box: s.Barcode_Box || "",
+        QR_Target_URL: Utils.buildQrTargetUrl(s.SKU),
+        สถานะรูป: String(s.Image_URL || "").trim() ? "มีรูปแล้ว" : "ยังไม่มีรูป"
+      };
+    });
+    const suffix = filterLabel ? "_" + filterLabel : "";
+    return saveWorkbook([
+      {
+        name: "QR_Labels_List",
+        rows: rows,
+        cols: [{ wch: 7 }, { wch: 10 }, { wch: 24 }, { wch: 34 }, { wch: 10 }, { wch: 18 }, { wch: 52 }, { wch: 14 }]
+      }
+    ], "รายการป้ายQR" + suffix);
+  };
+
+  Utils.exportAdminRequestersExcel = function (requesters, issues) {
+    const allIssues = issues || [];
+    const rows = (requesters || []).map(function (r, idx) {
+      const label = r.label || (r.fullName ? r.nick + " (" + r.fullName + ")" : r.nick);
+      const count = allIssues.filter(function (i) {
+        const nick = String(i.requesterNick || i.Requester_Nick || "").trim();
+        const full = String(i.requesterFull || i.Requester_Full || "").trim();
+        const text = (nick && full) ? (nick + " (" + full + ")") : (nick || i.requesterName || i.Requester || "");
+        return text === label || nick === String(r.nick || "").trim();
+      }).length;
+      return {
+        ลำดับ: idx + 1,
+        ชื่อเรียก: r.nick || "",
+        "ชื่อ-นามสกุล": r.fullName || "",
+        รายการที่แสดง: label || "",
+        สถานะ: r.status || "",
+        จำนวนครั้งที่เบิก: count
+      };
+    });
+    const sheets = [
+      {
+        name: "Master_Requesters",
+        rows: rows,
+        cols: [{ wch: 7 }, { wch: 18 }, { wch: 26 }, { wch: 34 }, { wch: 12 }, { wch: 16 }]
+      }
+    ];
+    return saveWorkbook(sheets, "รายชื่อผู้เบิก");
+  };
+
+  Utils.exportAdminAuditExcel = function (audits) {
+    const rows = (audits || []).map(function (a, idx) {
+      return {
+        ลำดับ: idx + 1,
+        เวลา: a.Timestamp,
+        การกระทำ: a.User_Action,
+        ชีตเป้าหมาย: a.Target_Sheet,
+        รหัสเป้าหมาย: a.Target_ID,
+        ค่าเดิม: a.Old_Value,
+        ค่าใหม่: a.New_Value
+      };
+    });
+    return saveWorkbook([
+      {
+        name: "Audit_Log",
+        rows: rows,
+        cols: [{ wch: 7 }, { wch: 20 }, { wch: 24 }, { wch: 16 }, { wch: 20 }, { wch: 36 }, { wch: 40 }]
+      }
+    ], "ประวัติระบบ_AuditLog");
+  };
+
+  /**
    * ตรวจว่าลิงก์รูปภาพเป็น Google Drive URL หรือไม่ เพื่อแปลงเป็น Direct Image ที่โหลดได้ชัวร์
    */
   Utils.normalizeImageUrl = function (url) {

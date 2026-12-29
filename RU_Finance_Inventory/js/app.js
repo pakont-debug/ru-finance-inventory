@@ -27,6 +27,8 @@
     dashFocusCat: "",
     dashFocusPos: 0,
     selectedLabelSkus: new Set(),
+    selectedApproveIds: new Set(),
+    pendingApproveQueue: [],
     activeSku: null,
     activeMethod: "Gallery",
     pendingPhotoSku: null,
@@ -204,6 +206,15 @@
     try {
       const db = await Api.getAll();
       state.db = db;
+      // ล้างรายการที่ติ๊กไว้ซึ่งถูกอนุมัติหรือยกเลิกไปแล้ว
+      const approvableSet = new Set(
+        (db.issues || [])
+          .filter((i) => i.Status === "รออนุมัติ" && i.SKU && i.SKU !== "MANUAL")
+          .map((i) => i.Issue_ID)
+      );
+      Array.from(state.selectedApproveIds).forEach((id) => {
+        if (!approvableSet.has(id)) state.selectedApproveIds.delete(id);
+      });
       updateConnectionBadge();
       updatePendingTabBadge();
       populateManualSkuDropdown();
@@ -1039,6 +1050,10 @@
 
     container.innerHTML =
       demoBanner +
+      '<div class="admin-tab-toolbar">' +
+      '<div class="admin-tab-toolbar-title">สรุปภาพรวมสต็อกและมูลค่าคงเหลือ</div>' +
+      '<button type="button" id="btn-export-dashboard-xlsx" class="btn btn-success btn-sm">📊 Export Excel (.xlsx)</button>' +
+      '</div>' +
       '<div class="kpi-grid">' +
       '<div class="kpi-card"><div class="kpi-label">รายการหลัก (Master SKU)</div><div class="kpi-value">' +
       sum.totalSku +
@@ -1113,6 +1128,11 @@
         : "");
 
     bindAdminDash(container);
+
+    const expDashBtn = $("btn-export-dashboard-xlsx");
+    if (expDashBtn) {
+      expDashBtn.addEventListener("click", () => Utils.exportAdminDashboardExcel(state.db));
+    }
 
     const resetBtn = $("btn-reset-demo");
     if (resetBtn) {
@@ -1271,6 +1291,10 @@
       : "";
 
     container.innerHTML =
+      '<div class="admin-tab-toolbar">' +
+      '<div class="admin-tab-toolbar-title">จัดการรายชื่อผู้เบิก (' + rows.length + ' รายการ)</div>' +
+      '<button type="button" id="btn-export-requesters-xlsx" class="btn btn-success btn-sm">📊 Export Excel (.xlsx)</button>' +
+      '</div>' +
       '<div class="card" style="margin-bottom:14px;">' +
       "<h3 style=\"margin:0 0 8px;color:#1F3A5F;\">" + (editing ? "แก้ไขรายชื่อผู้เบิก" : "เพิ่มรายชื่อผู้เบิก") + "</h3>" +
       '<p class="muted" style="margin:0 0 12px;font-size:13px;">ปิดสถานะได้โดยไม่ลบประวัติการเบิกเดิม รายการในช่องเบิกดึงจากชีต Master_Requesters</p>' +
@@ -1302,6 +1326,11 @@
               histBody + "</tbody></table></div>"
             : '<div class="empty-state">ยังไม่มีประวัติการเบิกที่ตรงกับคำค้นนี้</div>')
         : "");
+
+    const expReqBtn = $("btn-export-requesters-xlsx");
+    if (expReqBtn) {
+      expReqBtn.addEventListener("click", () => Utils.exportAdminRequestersExcel(rows, state.db.issues));
+    }
 
     const search = $("req-search");
     if (search) {
@@ -1390,6 +1419,14 @@
       return blob.indexOf(personQ) >= 0;
     });
 
+    const approvableFiltered = filtered.filter(
+      (r) => r.Status === "รออนุมัติ" && r.SKU && r.SKU !== "MANUAL"
+    );
+    const approvableIds = approvableFiltered.map((r) => r.Issue_ID);
+    const selectedVisible = approvableIds.filter((id) => state.selectedApproveIds.has(id));
+    const allSelected = approvableIds.length > 0 && selectedVisible.length === approvableIds.length;
+    const totalSelected = state.selectedApproveIds.size;
+
     const cards =
       filtered.length === 0
         ? '<div class="empty-state">ไม่มีรายการเบิกในสถานะ "' + Utils.escapeHtml(state.issueFilter) + '"</div>'
@@ -1409,19 +1446,31 @@
                   : "status-cancel";
               const canApprove = r.Status === "รออนุมัติ" && r.SKU && r.SKU !== "MANUAL";
               const canRollback = r.Status !== "ยกเลิก";
+              const isChecked = canApprove && state.selectedApproveIds.has(r.Issue_ID);
 
               return (
                 '<div class="issue-card ' +
                 stCls +
+                (isChecked ? " is-selected" : "") +
                 '">' +
                 '<div class="issue-top">' +
+                '<div class="issue-check-wrap">' +
+                (canApprove
+                  ? '<input type="checkbox" class="batch-chk" data-approve-chk="' +
+                    Utils.escapeHtml(r.Issue_ID) +
+                    '" ' +
+                    (isChecked ? "checked" : "") +
+                    ' aria-label="เลือกรายการ ' +
+                    Utils.escapeHtml(r.Issue_ID) +
+                    '" />'
+                  : "") +
                 '<div><span class="issue-id">' +
                 Utils.escapeHtml(r.Issue_ID) +
                 '</span> <span class="sku-chip">' +
                 Utils.escapeHtml(r.SKU) +
                 '</span> <span class="sku-chip">' +
                 Utils.escapeHtml(r.Lot_ID) +
-                "</span></div>" +
+                "</span></div></div>" +
                 '<span class="status-pill ' +
                 pillCls +
                 '">' +
@@ -1459,7 +1508,33 @@
             })
             .join("");
 
+    const batchBar =
+      approvableFiltered.length > 0
+        ? '<div class="batch-bar">' +
+          '<div class="batch-bar-left">' +
+          '<label class="batch-select-all">' +
+          '<input type="checkbox" id="chk-approve-all" class="batch-chk" ' +
+          (allSelected ? "checked" : "") +
+          " /> เลือกทั้งหมด (" +
+          approvableFiltered.length +
+          ")</label>" +
+          (totalSelected > 0
+            ? '<button type="button" id="btn-approve-clear" class="btn btn-outline btn-sm">ล้างที่เลือก</button>'
+            : "") +
+          "</div>" +
+          '<button type="button" id="btn-approve-selected" class="btn btn-success btn-sm" ' +
+          (totalSelected === 0 ? "disabled" : "") +
+          ">✅ อนุมัติที่เลือก (" +
+          totalSelected +
+          " รายการ)</button>" +
+          "</div>"
+        : "";
+
     container.innerHTML =
+      '<div class="admin-tab-toolbar">' +
+      '<div class="admin-tab-toolbar-title">รายการเบิก-จ่าย (' + filtered.length + ' รายการ)</div>' +
+      '<button type="button" id="btn-export-issues-xlsx" class="btn btn-success btn-sm">📊 Export Excel (.xlsx)</button>' +
+      '</div>' +
       '<div class="form-group"><label class="form-label" for="issue-person-search">ค้นหาผู้เบิกหรือจุดใช้งาน</label>' +
       '<input type="search" id="issue-person-search" class="form-input" placeholder="ชื่อเรียก, ชื่อจริง หรือนามสกุล" value="' +
       Utils.escapeHtml(state.issuePerson || "") +
@@ -1482,9 +1557,55 @@
         })
         .join("") +
       "</div>" +
+      batchBar +
       '<div class="issue-list">' +
       cards +
       "</div>";
+
+    const expIssuesBtn = $("btn-export-issues-xlsx");
+    if (expIssuesBtn) {
+      expIssuesBtn.addEventListener("click", () =>
+        Utils.exportAdminIssuesExcel(filtered, state.issueFilter)
+      );
+    }
+
+    const chkAll = $("chk-approve-all");
+    if (chkAll) {
+      chkAll.addEventListener("change", () => {
+        if (chkAll.checked) {
+          approvableIds.forEach((id) => state.selectedApproveIds.add(id));
+        } else {
+          approvableIds.forEach((id) => state.selectedApproveIds.delete(id));
+        }
+        renderAdminIssues(container);
+      });
+    }
+
+    const clearSelBtn = $("btn-approve-clear");
+    if (clearSelBtn) {
+      clearSelBtn.addEventListener("click", () => {
+        state.selectedApproveIds.clear();
+        renderAdminIssues(container);
+      });
+    }
+
+    const approveSelBtn = $("btn-approve-selected");
+    if (approveSelBtn) {
+      approveSelBtn.addEventListener("click", () => {
+        const ids = Array.from(state.selectedApproveIds);
+        if (ids.length === 0) return;
+        openBatchFifoApproveModal(ids);
+      });
+    }
+
+    container.querySelectorAll("[data-approve-chk]").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        const id = chk.getAttribute("data-approve-chk");
+        if (chk.checked) state.selectedApproveIds.add(id);
+        else state.selectedApproveIds.delete(id);
+        renderAdminIssues(container);
+      });
+    });
 
     const personInput = $("issue-person-search");
     if (personInput) {
@@ -1517,65 +1638,168 @@
   }
 
   function openFifoApproveModal(issueId) {
-    const issue = state.db.issues.find((i) => i.Issue_ID === issueId && i.Status === "รออนุมัติ");
-    if (!issue) return;
-    state.pendingApproveIssueId = issueId;
+    openBatchFifoApproveModal([issueId]);
+  }
 
-    const plan = FIFO.planAllocation(state.db.lots, issue.SKU, issue.Qty_Issued);
+  function openBatchFifoApproveModal(issueIds) {
+    const selectedIssues = (issueIds || [])
+      .map((id) => state.db.issues.find((i) => i.Issue_ID === id && i.Status === "รออนุมัติ" && i.SKU && i.SKU !== "MANUAL"))
+      .filter(Boolean)
+      .sort((a, b) => {
+        const t = String(a.Timestamp || "").localeCompare(String(b.Timestamp || ""));
+        if (t !== 0) return t;
+        return String(a.Issue_ID || "").localeCompare(String(b.Issue_ID || ""), "en", { numeric: true });
+      });
+
+    if (selectedIssues.length === 0) {
+      Utils.toast("ไม่มีรายการที่สามารถอนุมัติได้", "warning");
+      return;
+    }
+
+    // จำลองล็อต FIFO แบบสะสม เพื่อให้ถ้าติ๊กเบิก SKU เดียวกันหลายใบ จะคำนวณยอดต่อกันถูกต้อง
+    const virtualLots = state.db.lots.map((l) => Object.assign({}, l));
+    const plans = selectedIssues.map((issue) => {
+      const plan = FIFO.planAllocation(virtualLots, issue.SKU, issue.Qty_Issued);
+      if (plan.ok) {
+        plan.allocations.forEach((a) => {
+          const lotRef = virtualLots.find((vl) => vl.Lot_ID === a.Lot_ID);
+          if (lotRef) lotRef.Balance_Qty = Math.max(0, (Number(lotRef.Balance_Qty) || 0) - a.Qty);
+        });
+      }
+      return { issue: issue, plan: plan };
+    });
+
+    const okQueue = plans.filter((p) => p.plan.ok).map((p) => p.issue.Issue_ID);
+    const shortCount = plans.length - okQueue.length;
+    state.pendingApproveIssueId = okQueue[0] || null;
+    state.pendingApproveQueue = okQueue;
+
     const body = $("fifo-preview-body");
     const confirmBtn = $("btn-confirm-fifo");
     $("fifo-admin-note").value = "";
 
-    let html =
-      "<div><strong>ใบเบิก:</strong> " +
-      Utils.escapeHtml(issue.Issue_ID) +
-      " • <strong>ผู้เบิก:</strong> " +
-      Utils.escapeHtml(issueRequesterText(issue)) +
-      "</div>" +
-      "<div><strong>รายการ:</strong> " +
-      Utils.escapeHtml(issue.Item_Name) +
-      " (" +
-      Utils.escapeHtml(issue.SKU) +
-      ") จำนวน <strong>" +
-      Utils.formatInt(issue.Qty_Issued) +
-      "</strong></div>";
+    let html = "";
+    if (plans.length === 1) {
+      const item = plans[0];
+      const issue = item.issue;
+      const plan = item.plan;
+      html =
+        "<div><strong>ใบเบิก:</strong> " +
+        Utils.escapeHtml(issue.Issue_ID) +
+        " • <strong>ผู้เบิก:</strong> " +
+        Utils.escapeHtml(issueRequesterText(issue)) +
+        "</div>" +
+        "<div><strong>รายการ:</strong> " +
+        Utils.escapeHtml(issue.Item_Name) +
+        " (" +
+        Utils.escapeHtml(issue.SKU) +
+        ") จำนวน <strong>" +
+        Utils.formatInt(issue.Qty_Issued) +
+        "</strong></div>";
 
-    if (!plan.ok) {
-      html +=
-        '<div class="warn-box mt-12">❌ <strong>สต็อกคงเหลือไม่เพียงพอ!</strong><br>คงเหลือรวมที่ตัดได้: ' +
-        Utils.formatInt(plan.totalAvailable) +
-        " หน่วย (ขาดอีก " +
-        Utils.formatInt(plan.shortage) +
-        " หน่วย) — กรุณารับของเข้าคลัง (PO) หรือแก้ไขจำนวน</div>";
-      confirmBtn.disabled = true;
+      if (!plan.ok) {
+        html +=
+          '<div class="warn-box mt-12">❌ <strong>สต็อกคงเหลือไม่เพียงพอ!</strong><br>คงเหลือรวมที่ตัดได้: ' +
+          Utils.formatInt(plan.totalAvailable) +
+          " หน่วย (ขาดอีก " +
+          Utils.formatInt(plan.shortage) +
+          " หน่วย) — กรุณารับของเข้าคลัง (PO) หรือแก้ไขจำนวน</div>";
+      } else {
+        html +=
+          '<div class="mt-12" style="font-weight:700;color:#1F3A5F;">แผนการตัดล็อตอัตโนมัติ (FIFO — ล็อตเก่าออกก่อน):' +
+          (plan.allocations.length > 1
+            ? ' <span class="status-pill status-low">แตก ' + plan.allocations.length + " แถวข้ามล็อต</span>"
+            : "") +
+          "</div>" +
+          '<ul class="fifo-alloc-list">' +
+          plan.allocations
+            .map(
+              (a) =>
+                '<li class="fifo-alloc-item"><div><strong>' +
+                Utils.escapeHtml(a.Lot_ID) +
+                "</strong> (" +
+                Utils.escapeHtml(a.Lot_Tag) +
+                ')<div style="font-size:12px;color:#475569;">คงเหลือ ' +
+                a.Remaining_Before +
+                " → " +
+                a.Remaining_After +
+                " • @" +
+                Utils.formatMoney(a.Unit_Price) +
+                ' บาท</div></div><div style="font-size:17px;font-weight:800;color:#1F3A5F;">-' +
+                a.Qty +
+                "</div></li>"
+            )
+            .join("") +
+          "</ul>";
+      }
+      confirmBtn.disabled = !plan.ok;
+      confirmBtn.textContent = "✅ ยืนยันตัดสต็อก";
     } else {
-      confirmBtn.disabled = false;
-      html +=
-        '<div class="mt-12" style="font-weight:700;color:#1F3A5F;">แผนการตัดล็อตอัตโนมัติ (FIFO — ล็อตเก่าออกก่อน):' +
-        (plan.allocations.length > 1
-          ? ' <span class="status-pill status-low">แตก ' + plan.allocations.length + " แถวข้ามล็อต</span>"
+      html =
+        '<div style="margin-bottom:10px;">เลือกทั้งหมด <strong>' +
+        plans.length +
+        " รายการ</strong> • ตัดได้ทันที <strong style=\"color:#15803D;\">" +
+        okQueue.length +
+        " รายการ</strong>" +
+        (shortCount > 0
+          ? ' • สต็อกไม่พอ <strong style="color:#B91C1C;">' + shortCount + " รายการ</strong> (จะข้ามให้)"
           : "") +
         "</div>" +
-        '<ul class="fifo-alloc-list">' +
-        plan.allocations
-          .map(
-            (a) =>
-              '<li class="fifo-alloc-item"><div><strong>' +
-              Utils.escapeHtml(a.Lot_ID) +
-              "</strong> (" +
-              Utils.escapeHtml(a.Lot_Tag) +
-              ')<div style="font-size:12px;color:#475569;">คงเหลือ ' +
-              a.Remaining_Before +
-              " → " +
-              a.Remaining_After +
-              " • @" +
-              Utils.formatMoney(a.Unit_Price) +
-              ' บาท</div></div><div style="font-size:17px;font-weight:800;color:#1F3A5F;">-' +
-              a.Qty +
-              "</div></li>"
-          )
+        '<div class="batch-preview-list">' +
+        plans
+          .map((item) => {
+            const issue = item.issue;
+            const plan = item.plan;
+            const allocSummary = plan.ok
+              ? plan.allocations
+                  .map(
+                    (a) =>
+                      Utils.escapeHtml(a.Lot_ID) +
+                      " (-" +
+                      a.Qty +
+                      " @" +
+                      Utils.formatMoney(a.Unit_Price) +
+                      ")"
+                  )
+                  .join(" + ")
+              : "❌ คงเหลือตัดได้ " +
+                Utils.formatInt(plan.totalAvailable) +
+                " (ขาด " +
+                Utils.formatInt(plan.shortage) +
+                ")";
+            return (
+              '<div class="batch-preview-card ' +
+              (plan.ok ? "" : "is-short") +
+              '">' +
+              '<div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;">' +
+              "<strong>" +
+              Utils.escapeHtml(issue.Issue_ID) +
+              " • " +
+              Utils.escapeHtml(issue.SKU) +
+              "</strong>" +
+              '<span class="status-pill ' +
+              (plan.ok ? "status-normal" : "status-out") +
+              '">' +
+              (plan.ok ? "พร้อมจ่าย -" + Utils.formatInt(issue.Qty_Issued) : "สต็อกไม่พอ") +
+              "</span></div>" +
+              '<div style="font-size:13px;margin:2px 0;">' +
+              Utils.escapeHtml(issue.Item_Name) +
+              " • 👤 " +
+              Utils.escapeHtml(issueRequesterText(issue)) +
+              "</div>" +
+              '<div style="font-size:12px;color:#475569;">' +
+              allocSummary +
+              "</div></div>"
+            );
+          })
           .join("") +
-        "</ul>";
+        "</div>";
+
+      confirmBtn.disabled = okQueue.length === 0;
+      confirmBtn.textContent =
+        shortCount > 0
+          ? "✅ อนุมัติเฉพาะที่พอ (" + okQueue.length + "/" + plans.length + ")"
+          : "✅ ยืนยันตัดสต็อกทั้งหมด (" + okQueue.length + " รายการ)";
     }
 
     body.innerHTML = html;
@@ -1583,25 +1807,59 @@
   }
 
   async function handleConfirmFifoApprove() {
-    if (!state.pendingApproveIssueId) return;
+    const queue = (state.pendingApproveQueue && state.pendingApproveQueue.length > 0)
+      ? state.pendingApproveQueue.slice()
+      : (state.pendingApproveIssueId ? [state.pendingApproveIssueId] : []);
+    if (queue.length === 0) return;
+
     const btn = $("btn-confirm-fifo");
+    const adminNote = $("fifo-admin-note").value.trim();
     btn.disabled = true;
-    btn.textContent = "กำลังตัดสต็อก FIFO...";
+
+    let okCount = 0;
+    let splitCount = 0;
+    const failed = [];
+
     try {
-      const res = await Api.approveIssue(
-        state.pendingApproveIssueId,
-        state.adminPin,
-        $("fifo-admin-note").value.trim()
-      );
+      for (let i = 0; i < queue.length; i++) {
+        const id = queue[i];
+        btn.textContent =
+          queue.length > 1
+            ? "กำลังอนุมัติ " + (i + 1) + "/" + queue.length + "..."
+            : "กำลังตัดสต็อก FIFO...";
+        try {
+          const res = await Api.approveIssue(id, state.adminPin, adminNote);
+          okCount += 1;
+          state.selectedApproveIds.delete(id);
+          if (res.allocations && res.allocations.length > 1) splitCount += 1;
+        } catch (err) {
+          failed.push(id + ": " + (err.message || err));
+        }
+      }
+
       closeModal("modal-fifo-approve");
-      const splitInfo =
-        res.allocations && res.allocations.length > 1
-          ? " (แตก " + res.allocations.length + " ล็อตอัตโนมัติ)"
-          : "";
-      Utils.toast("อนุมัติจ่ายและตัดสต็อก FIFO สำเร็จ" + splitInfo, "success", 3800);
+      state.pendingApproveQueue = [];
+      state.pendingApproveIssueId = null;
+
+      if (failed.length === 0) {
+        const splitInfo = splitCount > 0 ? " (แตกข้ามล็อต " + splitCount + " รายการ)" : "";
+        Utils.toast(
+          queue.length > 1
+            ? "อนุมัติจ่ายสำเร็จครบทั้ง " + okCount + " รายการ" + splitInfo
+            : "อนุมัติจ่ายและตัดสต็อก FIFO สำเร็จ" + splitInfo,
+          "success",
+          4000
+        );
+      } else if (okCount > 0) {
+        Utils.toast(
+          "อนุมัติสำเร็จ " + okCount + " รายการ / ไม่สำเร็จ " + failed.length + " รายการ (" + failed.join("; ") + ")",
+          "warning",
+          6000
+        );
+      } else {
+        Utils.toast("อนุมัติไม่สำเร็จ: " + failed.join("; "), "error", 5500);
+      }
       await loadData(false);
-    } catch (err) {
-      Utils.toast("อนุมัติไม่สำเร็จ: " + (err.message || err), "error", 4500);
     } finally {
       btn.disabled = false;
       btn.textContent = "✅ ยืนยันตัดสต็อก";
@@ -1692,6 +1950,10 @@
             .join("");
 
     container.innerHTML =
+      '<div class="admin-tab-toolbar">' +
+      '<div class="admin-tab-toolbar-title">จัดการรูปภาพวัสดุ (' + list.length + ' รายการ)</div>' +
+      '<button type="button" id="btn-export-photos-xlsx" class="btn btn-success btn-sm">📊 Export Excel (.xlsx)</button>' +
+      '</div>' +
       '<div class="info-banner">📸 เมื่อกด <strong>ถ่าย/แอดรูป</strong> ระบบจะบีบอัดรูปอัตโนมัติ (กว้างไม่เกิน <strong>1000px</strong>) ก่อนส่งไปเก็บใน Google Drive และอัปเดต <code>Image_URL</code> ใน <code>Master_SKU</code> ทันที</div>' +
       '<div class="search-box" style="margin-bottom:10px;"><span class="search-icon">🔍</span>' +
       '<input type="search" id="photo-search" class="search-input" value="' +
@@ -1714,6 +1976,13 @@
       '<div class="photo-grid">' +
       cards +
       "</div>";
+
+    const expPhotosBtn = $("btn-export-photos-xlsx");
+    if (expPhotosBtn) {
+      expPhotosBtn.addEventListener("click", () =>
+        Utils.exportAdminPhotosExcel(list, state.photoFilter)
+      );
+    }
 
     $("photo-search").addEventListener("input", (e) => {
       state.photoSearch = e.target.value;
@@ -1863,6 +2132,10 @@
             .join("");
 
     container.innerHTML =
+      '<div class="admin-tab-toolbar">' +
+      '<div class="admin-tab-toolbar-title">ประวัติรับเข้าคลัง / PO (' + state.db.receives.length + ' รายการ)</div>' +
+      '<button type="button" id="btn-export-receives-xlsx" class="btn btn-success btn-sm">📊 Export Excel (.xlsx)</button>' +
+      '</div>' +
       '<div class="card" style="margin-bottom:14px;">' +
       '<h3 style="margin:0 0 12px;color:#1F3A5F;">📥 บันทึกรับวัสดุเข้าคลัง (สร้างล็อต FIFO ใหม่)</h3>' +
       '<form id="form-receive-po">' +
@@ -1886,6 +2159,11 @@
       "</tr></thead><tbody>" +
       recRows +
       "</tbody></table></div>";
+
+    const expRecBtn = $("btn-export-receives-xlsx");
+    if (expRecBtn) {
+      expRecBtn.addEventListener("click", () => Utils.exportAdminReceivesExcel(state.db.receives));
+    }
 
     $("form-receive-po").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -1957,6 +2235,7 @@
       '<button id="btn-print-labels" class="btn btn-primary btn-sm">🖨️ สั่งพิมพ์ป้าย A4 (' +
       previewSkus.length +
       ")</button>" +
+      '<button type="button" id="btn-export-labels-xlsx" class="btn btn-success btn-sm">📊 Export Excel (.xlsx)</button>' +
       "</div>" +
       '<div style="max-height:170px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px;display:flex;flex-wrap:wrap;gap:6px;">' +
       visibleSkus
@@ -2055,6 +2334,14 @@
       }
       printQrLabels(previewSkus);
     });
+    const expLabelsBtn = $("btn-export-labels-xlsx");
+    if (expLabelsBtn) {
+      expLabelsBtn.addEventListener("click", () => {
+        const exportList = previewSkus.length > 0 ? previewSkus : visibleSkus;
+        const lbl = previewSkus.length > 0 ? "ที่เลือก" : state.labelCat;
+        Utils.exportAdminLabelsExcel(exportList, lbl);
+      });
+    }
   }
 
   function printQrLabels(skuList) {
@@ -2307,11 +2594,20 @@
             .join("");
 
     container.innerHTML =
+      '<div class="admin-tab-toolbar">' +
+      '<div class="admin-tab-toolbar-title">ประวัติการทำงานระบบ (' + state.db.audits.length + ' รายการ)</div>' +
+      '<button type="button" id="btn-export-audit-xlsx" class="btn btn-success btn-sm">📊 Export Excel (.xlsx)</button>' +
+      '</div>' +
       '<div class="info-banner">🛡️ <strong>Audit Log (Append-Only):</strong> ระบบบันทึกทุกการเปลี่ยนสถานะ การตัดสต็อก FIFO การรับเข้า และ Soft Rollback อัตโนมัติ (ห้ามลบแถวข้อมูล)</div>' +
       '<div class="table-wrap"><table class="data-table navy-head"><thead><tr>' +
       "<th>เวลา</th><th>การกระทำ</th><th>ชีต</th><th>รหัสเป้าหมาย</th><th>ค่าเดิม</th><th>ค่าใหม่</th>" +
       "</tr></thead><tbody>" +
       rows +
       "</tbody></table></div>";
+
+    const expAuditBtn = $("btn-export-audit-xlsx");
+    if (expAuditBtn) {
+      expAuditBtn.addEventListener("click", () => Utils.exportAdminAuditExcel(state.db.audits));
+    }
   }
 })(window);
